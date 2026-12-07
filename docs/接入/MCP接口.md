@@ -12,7 +12,7 @@ TLS 由反向代理终结，鉴权在服务进程内完成。服务为只读，�
 
 | 工具 | 入参 | 返回值 |
 |---|---|---|
-| `search_book` | `query`（中文，建议包含专业术语）、`top_k`（1–8，默认 5）、`scope`（学科标签，可省略） | 每条结果含 book、chapter、section、book_page、text、parent_excerpt |
+| `search_book` | `query`（中文，建议包含专业术语）、`top_k`（1–8，默认 5）、`scope`（学科标签，可省略） | 每条结果含 book、title、chapter、section、book_page、short、text、parent_excerpt |
 | `read_page` | `book_page`（印刷页码）、`book`（书目 slug，可省略） | 该页完整原文（不超过 6,000 字）与书名 |
 | `get_figure` | `fig_id`（如 `图6-26`，兼容 `图6—26`）、`book`、`inline`（默认 `true`） | 图片文件（PNG 内联返回）与题注、书页码、尺寸、bbox |
 
@@ -27,9 +27,9 @@ TLS 由反向代理终结，鉴权在服务进程内完成。服务为只读，�
 | 工具 | 入参 | 返回值 |
 |---|---|---|
 | `list_formulas` | `query`（关键词，按空格分词后取交集）、`chapter`；均不填写时返回章节索引 | id、名称、书页、参数名及单位、返回单位 |
-| `calculate` | `formula_id`、`params`（键名与参数名一致） | value、unit、book_page、latex、validity、lookups、cite、kb_version |
+| `calculate` | `formula_id`、`params`（键名与参数名一致） | value、unit、book_page、short、latex、validity、lookups、cite（含书名）、kb_version |
 | `list_tables` | `query`、`chapter`；均不填写时返回 54 张表的摘要 | table_id、表号、名称、书页、键、列 |
-| `lookup_table` | `table_id`、`key`、`column`（多列表必填） | value、unit、book_page、note、warning、cite、kb_version |
+| `lookup_table` | `table_id`、`key`、`column`（多列表必填） | value、unit、book_page、short、note、warning、cite（含书名）、kb_version |
 
 **设置计算工具的原因。** 原书存在印刷错误，模型对检索所得的公式文本心算时会照抄错误结果，例如 p692 将 `0.48 × 9.6` 印为 `4.68`，正确值为 `4.61`。`calculate` 与 `lookup_table` 返回经 159 条公式断言、256 条表格检查校验后的数值，并以 `warning` 字段说明原书印刷值与库内取值。完整勘误清单见 [公式](../数据/公式.md)。
 
@@ -50,18 +50,49 @@ TLS 由反向代理终结，鉴权在服务进程内完成。服务为只读，�
 
 ## 3. 服务端回答规则
 
-以下规则随连接注入系统提示词，用户无需自行编写：
+规则分为检索、计算、出处标注、表达、典型路径五个部分，前两部分约束工具调用，后两部分约束输出。完整文本见 `server/pump/server.py` 的 `_RULES` 常量，此处只列要点。
 
-```
-1. 用户提出泵相关问题时，必须先调用 search_book 检索，不得凭记忆作答。
-2. 检索结果不足或片段不完整时，可换关键词重试，或用 read_page 读取该页完整原文。
-3. 回答必须标注出处：[第X章 X.X，第P页]；涉及插图时注明"图X-Y"。
-4. 数值、公式、系数只能来自检索结果或 read_page 原文，禁止自行推算或补全。
-5. 检索结果与问题无关时，明确回答"本书未涉及该内容"。
-6. 多轮追问时，每次都要用本轮问题重新检索。
+### 3.1 检索与计算
+
+| 部分 | 约束 |
+|---|---|
+| 一、检索 | 先 `search_book` 再作答；片段被截断时用 `read_page`；跨书歧义必须用 `book` 指定，不得猜测；无关问题直接回答未涉及；多轮追问重新检索 |
+| 二、计算 | 数值必须走 `calculate` 或 `lookup_table`，禁止心算与推算；离散选型先 `list_tables` 查表；`lookups` 与 `warning` 原样使用；判据类问题直接调 `seal_pv_check` / `shaft_safety_check`，按其 `conclusion` 作答 |
+
+### 3.2 输出格式
+
+采用「短码 + 出处清单」与「摘录块 + 署名」两种标注方式：行内断言用前者，引用原文用后者。
+
+| 项目 | 规定 |
+|---|---|
+| 行内短码 | 只有三种形态：`[p页码]`、`[表号]`、`[图号]`。紧跟被指内容的句末、句号之前；同一出处在一次回答里只登记一次 |
+| 出处清单 | 文末以加粗标题「出处」起一节，一条一行：`- [短码] 《书名》定位 · 说明`。没有短码时不出这一节 |
+| 摘录块 | Markdown 引用块独占段落，块内只放原文，末行以 `—— 《书名》定位，第P页` 署名；超过三行或 200 字用「……」截断，解读另起一段 |
+| 公式 | 一律使用 LaTeX。独立公式以 `$$...$$` 单独成段，行内符号以 `$...$` 包裹；`calculate` 返回的 `latex` 字段原样嵌入 |
+| 回答结构 | 结论、依据、计算、提示、出处，末节为短码清单 |
+| 表格 | 多档位、多参数对照使用 Markdown 表格，单位写入表头或单元格 |
+| 数值 | 保留与原书一致的有效数字，单位使用工具返回值，不自行换算 |
+
+行内短码与文末清单：
+
+```text
+管内流速为 $3.183\ \mathrm{m/s}$，处于经济流速区间[p249]。
+泵轴最小直径按扭矩确定[表8-11]。
+
+**出处**
+- [p249] 《现代泵理论与设计》第8章 8.2.1 · 叶轮主要几何参数介绍
+- [表8-11] 《现代泵理论与设计》表8-11 · 泵轴常用材料的许用切应力，第249页
 ```
 
-完整版本（包含工具调用顺序与判据类问题的处理方式）见 `server/pump/server.py` 的 `INSTRUCTIONS` 常量。
+摘录块：
+
+```text
+> 泵轴的直径应按其承受的外载荷（拉、压、弯、扭）和刚度及临界转速条件确定。
+>
+> —— 《现代泵理论与设计》第8章 8.2.2，第249页
+```
+
+`search_book`、`read_page`、`calculate`、`lookup_table`、`get_figure` 的返回均带 `short` 字段，短码直接从该字段取值，模型无需自行推导。`cite` 仍为完整文本（含书名、章节与页码），供出处清单使用。
 
 ## 4. 客户端配置
 

@@ -32,41 +32,71 @@ from mcp.types import TextContent  # noqa: E402
 
 from server.common import catalog, paths, version  # noqa: E402
 
-_RULES = """使用规则：
-1. 用户提出泵相关问题时，必须先调用 search_book 检索，不得凭记忆作答。
-   只关心机械（材料/强度/密封）或化工（介质/腐蚀）内容时，传 scope（如 "mechanical"）
-   缩小学科范围；不传则查本服务适用的全部书目，结果里的 book 字段标明来自哪本。
-2. 检索结果不足或片段不完整时，可换关键词重试，或用 read_page 读取该页完整原文。
-   多本书时 read_page / get_figure 会自己找到唯一含该项的书；同一页码在多本书里都有时
-   会要求你用 book 指定，别猜。
-3. 回答必须标注出处，格式：[书名 第X章 X.X，第P页]；只有一本书时可省略书名。
-   涉及插图时注明"图X-Y"。get_figure 会把图片本身一并返回，看图说话，不要凭题注猜内容。
-4. 数值、公式、系数只能来自检索结果、read_page 原文、calculate 或 lookup_table 的返回值，
-   禁止自行心算、推算或补全。
-5. 凡需要算出具体数值的问题，必须走 list_formulas → calculate，或 list_tables → lookup_table，
-   不要照着检索到的公式文本自己算。原书印刷值本身可能印错（如 p692 的 pv 印成 4.68，
-   本库按 4.61 录入），工具返回值才是准的。中间值（包括"如果换个参数会怎样"）也必须走工具。
-6. calculate 返回里的 lookups 是公式内部查表得到的系数（如 k、ηt），引用时用它的值和页码。
-   lookup_table 返回里若带 warning 字段，必须原样转述（说明"书上印 X，本库按 Y"）。
-7. 遇到电机极数、传动方式、材料、口径这类离散选型，先 list_tables 看有没有对应的表
-   （如电机极数→同步转速 是表8-2）。没有查表就不要写具体档位。
+_RULES = r"""使用规则
 
-   例外：下列系数已由公式自动查表，**不要再手动 lookup**，直接调公式即可——
-   pump_efficiency（表8-3~8-8 + 表8-6 效率与修正）、motor_power（表8-9 k、表8-10 ηt）、
-   motor_rated_speed（表8-2 极数→同步转速）、axial_pitch 给 ns_cn（表16-3 叶片数）。
-   它们返回的 lookups 里带页码，引用时用那里的值。
+一、检索
+1. 用户提出泵相关问题时，必须先调用 search_book，不得凭记忆作答。只关心机械（材料、强度、
+   密封）或化工（介质、腐蚀）内容时，传 scope 收窄学科范围。
+2. 检索结果不足或片段被截断时，换关键词重试，或用 read_page 读取该页原文。多本书时
+   read_page / get_figure 会自动找唯一含该项的书；同一页码或图号在书中重复出现时返回
+   candidates，此时必须用 book 指定，不得猜测。get_figure 会连图片一并返回，看图说话，
+   不要凭题注猜内容。
+3. 检索结果与问题无关时，直接回答"知识库未涉及该内容"，不得用通用知识替代。
+4. 多轮追问时，用本轮问题重新检索，不得沿用上一轮的证据。
 
-   判据类问题（"这个密封能不能用""这根轴够不够"）直接调 seal_pv_check / shaft_safety_check，
-   它们已经把许用值查出来并比完了，返回 verdict（合格/超限/不合格）和 conclusion（一句话结论），
-   照 conclusion 说，不要自己再比一次。
-8. 引用格式里不许出现"X.X"这类占位章节号；查不到准确小节就只写章节和页码。
-9. 检索结果与问题无关时，明确回答"知识库未涉及该内容"，不要用通用知识替代。
-10. 多轮追问时，每次都要用本轮问题重新检索，不要沿用上一轮的证据。
+二、计算
+5. 凡需要算出具体数值，必须走 list_formulas → calculate，或 list_tables → lookup_table，
+   禁止照着检索到的公式文本自行心算、推算或补全。中间值（包括"换个参数会怎样"）同样走工具。
+6. 离散选型（电机极数、传动方式、材料、口径）先 list_tables 查表，如极数到同步转速见
+   表8-2；没有对应表就不要写具体档位。
+   例外：pump_efficiency、motor_power、motor_rated_speed、axial_pitch 已内置查表，直接调
+   公式即可，不要手动 lookup；它们返回的 lookups 带页码，引用时用那里的值。
+7. lookups 是公式内部查表得到的系数（如 k、ηt），引用时用它的值和页码。lookup_table
+   返回带 warning 时必须原样转述，注明「书上印 X，本库按 Y」。
+8. 判据类问题（密封能不能用、轴够不够）直接调 seal_pv_check / shaft_safety_check，按其
+   返回的 conclusion 作答，不要自行比较。
 
-计算类问题的典型路径：
-  问"90 m³/h、50 m 该配多大电机" → list_formulas(query="功率") → calculate("shaft_power", ...)
-  → list_tables(query="余量") → lookup_table("t8_9_k", 轴功率)
-  问"DN100 管 0.025 m³/s 流速多少" → list_formulas(query="流速") → calculate("pipeline_velocity", ...)
+三、出处标注
+9. 行内用短码，紧跟被指内容的句末、句号之前，短码取自工具返回的 short 字段：
+   正例：管内流速为 $3.183\ \mathrm{m/s}$，处于经济流速区间[p149]。
+   正例：泵轴最小直径按扭矩确定[表8-11]。
+   反例：管内流速为 3.183 m/s（第149页）
+   反例：管内流速为 3.183 m/s [《现代泵理论与设计》第149页]
+   短码只有三种形态：[p页码]、[表号]、[图号]；同一出处只登记一次，重复引用沿用同一短码。
+10. 每个短码在文末「出处」清单展开一次，一条一行，书名不得省略，即使只收录一本书：
+    **出处**
+    - [p249] 《现代泵理论与设计》第8章 8.2.1 · 叶轮主要几何参数介绍
+    - [表8-11] 《现代泵理论与设计》表8-11 · 泵轴常用材料的许用切应力，第249页
+    没有短码时不出这一节。页码已在短码里，句中不要再写「第149页」。
+11. 引用原文用摘录块：独占段落，块内只放原文，末行署名；超过三行或 200 字用「……」截断，
+    解读另起一段，不得写进块内：
+    > 泵轴的直径应按其承受的外载荷（拉、压、弯、扭）和刚度及临界转速条件确定。
+    >
+    > —— 《现代泵理论与设计》第8章 8.2.2，第249页
+    摘录块自带署名，不再登记短码，也不进「出处」清单。
+
+四、表达
+12. 公式一律用 LaTeX，不得用纯文本或纯 Unicode 字符拼写：
+    · 独立公式单独成段：$$d=\sqrt[3]{\frac{M_{n}}{0.2[\tau]}}$$，前后各留空行
+    · 行内符号与短式：$n_s$、$\eta$、$[pv]$
+    · calculate 返回的 latex 字段原样嵌入，不得改写或简化；变量首次出现时用 $...$ 标示
+13. 回答按以下顺序组织，没有内容的段落省略：
+    ① 结论：一到两句直接回答，含数值时带短码
+    ② 依据：摘录块，或分点说明
+    ③ 计算：公式、代入值与结果
+    ④ 提示：warning 原样转述
+    ⑤ 出处：短码清单，置于最末
+14. 多档位、多参数对照用 Markdown 表格，单位写在表头或单元格内。
+15. 数值用工具返回值，保留与原书一致的有效数字，不得四舍五入到更低精度；单位不自行换算。
+16. 出处中的章节号、表号、图号必须取自工具返回值，不得出现「第X章」这类占位符；
+    查不到准确小节时只写章节与页码。
+
+五、典型路径
+  问"90 m³/h、50 m 该配多大电机"
+    → list_formulas(query="功率") → calculate("shaft_power", …)
+    → list_tables(query="余量") → lookup_table("t8_9_k", 轴功率)
+  问"DN100 管 0.025 m³/s 流速多少"
+    → list_formulas(query="流速") → calculate("pipeline_velocity", …)
 
 学科范围：泵的基本理论、相似理论、汽蚀、选型与应用、试验、水力设计、轴向力平衡、
 强度与临界转速、轴封、材料、典型结构。
@@ -193,6 +223,16 @@ def _title_of(slug: str) -> str:
     return slug
 
 
+def _cite_book() -> str:
+    """cite 字段的书名前缀。
+
+    公式与系数表是跨书复用的资产，本身不记书名；只收录一本书时由服务端补上，
+    多书时留空——那种情况下无法判定某个公式出自哪本，宁可空着也不猜。
+    """
+    books = _library()
+    return f"《{books[0].title}》" if len(books) == 1 else ""
+
+
 def _fig_in(d, key: str):
     """先精确匹配，再退化到子串——图号在各书里的写法不完全统一。"""
     fig = d["figures"].get(key)
@@ -229,9 +269,11 @@ def search_book(query: str, top_k: int = 5, scope: str = "") -> str:
         results.append({
             "rank": i,
             "book": h["book"],
+            "title": _title_of(h["book"]),
             "chapter": c["chapter"],
             "section": c["section"],
             "book_page": c["book_page"],
+            "short": f"p{c['book_page']}",
             "content_type": c.get("content_type", "mixed"),
             "text": c["text"][:900],
             "parent_excerpt": (h.get("parent_text") or "")[:1200],
@@ -282,6 +324,7 @@ def read_page(book_page: int, book: str = "") -> str:
         "book": d["slug"],
         "title": _title_of(d["slug"]),
         "book_page": p["book_page"],
+        "short": f"p{p['book_page']}",
         "pdf_page": p["pdf_page"],
         "text": p["text"][:6000],
         "truncated": len(p["text"]) > 6000,
@@ -340,7 +383,7 @@ def get_figure(fig_id: str, book: str = "",
         meta = {"inlined": False, "reason": "图片文件不存在"}
 
     text = json.dumps({**fig, "book": d["slug"], "title": _title_of(d["slug"]),
-                       "image": meta}, ensure_ascii=False)
+                       "short": key, "image": meta}, ensure_ascii=False)
     return [TextContent(type="text", text=text)] + ([block] if block else [])
 
 
@@ -403,7 +446,8 @@ def calculate(formula_id: str, params: dict) -> str:
                           ensure_ascii=False)
     if isinstance(out["value"], tuple):
         out["value"] = list(out["value"])
-    out["cite"] = f"{item.chapter} {item.book_page} 页"
+    out["cite"] = f"{_cite_book()}{item.chapter}，第{item.book_page}页"
+    out["short"] = f"p{item.book_page}"
     out["kb_version"] = version.kb_version()
     return json.dumps(out, ensure_ascii=False)
 
@@ -456,7 +500,8 @@ def lookup_table(table_id: str, key, column: str = "") -> str:
             "columns": [c['name'] for c in tab['cols']],
             "note": tab.get('note', ''),
         }, ensure_ascii=False)
-    out["cite"] = f"{tab['label']}，第{tab['book_page']}页"
+    out["cite"] = f"{_cite_book()}{tab['label']}，第{tab['book_page']}页"
+    out["short"] = str(tab["label"]).replace(" ", "")
     out["kb_version"] = version.kb_version()
     return json.dumps(out, ensure_ascii=False)
 

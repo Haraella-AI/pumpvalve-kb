@@ -25,7 +25,7 @@
 
 多本书时，`read_page` / `get_figure` 不传 `book` 会先查默认书，默认书没有该项则找
 **唯一**含它的那本；同一页码/图号在多本书里都有时会返回 `candidates` 要求指定，
-不会替你猜。引用格式是 `[书名 第X章 X.X，第P页]`，只有一本书时书名可省。
+不会替你猜。引用格式是行内短码 `[p249]`，文末「出处」清单列出书名、小节与页码。
 
 
 ## 提供的工具
@@ -151,7 +151,7 @@ PUMP_KB_URL=https://<你的服务器>/mcp PUMP_KB_TOKEN=<token> \
 ```
 
 在 DSH 里问"离心泵汽蚀余量怎么计算"，应看到一次 `mcp__pump__search_book` 调用，回答带
-`[第X章 X.X，第P页]` 引用。
+`[p93]` 短码，末尾「出处」一节列出《现代泵理论与设计》5.5 与第 93 页。
 
 再问"90 m³/h、扬程 50 m 的单级泵，配多大电机"，应看到
 `list_formulas` → `calculate(shaft_power)` → `lookup_table(t8_9_k)` → `calculate(motor_power)`
