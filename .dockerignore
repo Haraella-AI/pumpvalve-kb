@@ -3,15 +3,13 @@
 .github/
 data/work/
 data/release/
+data/models/
 books/*/source/
 docs/
 tests/
 pipeline/
 plugin/
 deploy/
-requirements/dev.txt
-requirements/full.txt
-requirements/pipeline.txt
 **/__pycache__/
 *.pyc
 *.md

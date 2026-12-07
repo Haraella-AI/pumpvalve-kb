@@ -36,7 +36,7 @@ docker compose up -d --build
 curl -s http://127.0.0.1:8848/healthz
 ```
 
-不用 Docker 就看 [deploy/README.md](deploy/README.md) 的 systemd 路径。两者都只装轻装依赖。
+不用 Docker 就看 [deploy/README.md](deploy/README.md) 的 systemd 路径。两者都默认装**全装**（向量 + BM25），模型不打进镜像，首次检索前建议预热。
 
 **本机**：装 `plugin/` 的 bundle，填 `url` 与 token，不需要 Python。
 
@@ -68,8 +68,10 @@ bash scripts/bootstrap.sh          # light / full / pipeline / dev
 没有 uv 就用 `python -m venv`；本机没有可用 Python 但有 uv 时，由 uv 下载托管的 CPython。
 数据不受档位影响：`data/index/` 与 `books/` 是仓库内容，装哪一档都能读。
 
-全装首次检索会加载 bge-m3（约 2.2 GB）。模型默认按 `index_meta.json` 的路径找，
-找不到就交给 Hugging Face 缓存；也可用 `PUMP_KB_MODEL=/path/to/model` 指到本地目录。
+全装首次检索会加载 bge-m3（约 2.2 GB）。模型查找顺序：`PUMP_KB_MODEL` 环境变量 →
+`data/models/<name>/` 本地缓存 → HuggingFace 下载到 `HF_HOME`。
+把模型放在 `data/models/bge-m3/` 就能离线跑；`index_meta.json` 只记模型 ID，不记路径，
+所以同一份索引换机器、进容器都不用改。
 
 ## 目录结构
 
@@ -100,14 +102,14 @@ pumpvalve-kb/
 │   ├── common/                   # 数据加载、分词、版本、健康检查
 │   ├── pump/                     # mcp__pump__：检索 + 计算 + 判据
 │   └── valve/                    # mcp__valve__：预留，阀门与选型
-├── plugin/                       # DSH 插件 bundle（package.json + cordis.patch.yml）
+├── plugin/                       # DSH 插件 bundle：清单 + 补丁 + 中英文案 + 图标
 ├── deploy/                       # 服务器部署：镜像、compose、反代、鉴权
 ├── data/                         # 构建产物与发布包（不进 git）
 │   ├── index/                    # embeddings.npy、bm25.pkl
 │   ├── release/                  # 版本化数据包 + manifest
 │   └── work/                     # 中间产物、调试输出
 ├── docs/                         # 设计、规范、报告、ADR
-├── scripts/                      # bootstrap / build / verify / release
+├── scripts/                      # bootstrap（装环境）+ check_env（自检）
 └── tests/                        # 契约测试与端到端
 ```
 
@@ -169,7 +171,9 @@ pumpvalve-kb/
 
 ### `plugin/` —— DSH 侧
 
-DSH 插件 bundle：`package.json`、`cordis.patch.yml`、README。约 50 行，负责把 MCP 服务接进 DSH（当前 stdio，服务器形态改 streamable-http）。不单独开仓库——版本要和服务端联动。
+DSH 插件 bundle：`package.json`（清单与导出）、`cordis.patch.yml`（连接配置）、`locale/`（中英文标题与描述）、`icon.svg`、`README.md`（插件详情页）。它把 MCP 服务接进 DSH——远端 streamable-http + Bearer，本机不装 Python、不存语料。不单独开仓库——版本要和服务端联动。
+
+服务端升级时插件通常不用改：工具清单与参数 schema 由服务端下发，`reconnect` 负责服务重启后回连，`failOnStartupError: false` 让服务不可达时 DSH 仍能启动。唯一钉死的是 `serverName: pump`——改了 `mcp__pump__*` 就变，会话历史与权限规则全部作废。
 
 ### `deploy/`
 
@@ -180,7 +184,7 @@ DSH 插件 bundle：`package.json`、`cordis.patch.yml`、README。约 50 行，
 | 子目录 | 放什么 | 为什么不在版本库 |
 |---|---|---|
 | `index/` | `embeddings.npy`、`bm25.pkl` | 二进制不可 diff，脚本几分钟可重建 |
-| `release/` | `pumpvalve-kb-data-YYYY.MM.DD.zip` + `manifest.json` | 发布物，按版本分发 |
+| `release/` | 预留：版本化数据包 + `manifest.json`（生成脚本未实现） | 发布物，按版本分发 |
 | `work/` | 解析中间件、调试输出、临时截图 | 一次性 |
 
 **进 git 的只有**：文本语料、插图、核过的公式与表。**不进**：索引、模型权重、PDF 原件。
@@ -191,7 +195,7 @@ DSH 插件 bundle：`package.json`、`cordis.patch.yml`、README。约 50 行，
 
 ### `scripts/`
 
-入口脚本，不放业务逻辑：`bootstrap.ps1` / `bootstrap.sh`（分 `--light` / `--full` 装依赖）、`build_kb.py`（串起 pipeline）、`verify_all.py`（跑全部自检）、`release_data.py`（打数据包）。
+入口脚本，不放业务逻辑：`bootstrap.ps1` / `bootstrap.sh`（按 `light` / `full` / `pipeline` / `dev` 装依赖）与 `check_env.py`（环境自检，可随时单独跑）。建库与发版走 `python -m pipeline.run`，不再另设壳脚本。
 
 ### `tests/`
 
@@ -202,7 +206,8 @@ DSH 插件 bundle：`package.json`、`cordis.patch.yml`、README。约 50 行，
 - **目录名用 ASCII**：`books/modern-pump-design/`，中文书名写在 `book.yaml` 的 `title` 字段。理由是服务器、打包、日志三处都不必处理中文路径编码。
 - **服务名与仓库名解耦**：仓库叫 `pumpvalve-kb`，服务叫 `pump` / `valve`。`mcp__pump__*` 已写进 DSH 配置，不随仓库改名。
 - **学科标签**：`book.yaml` 的 `domains`（内容属哪门学科）与 `applies_to`（哪个服务默认能用）决定检索范围，`search_book(scope=...)` 可按学科收窄。加书时这两个字段必填，缺了直接启动报错——不允许靠目录名猜。
-- **数据版本**：`data/release/` 的包名带日期，`server` 启动时读 `manifest.json` 算出 `kb_version`，每次 `calculate` / `lookup_table` 回传。没有它，本机部署会出现“同事 A 和新同事 B 答案不同却都带页码”。
+- **馆藏由服务端自报**：书目写在 `books/*/book.yaml`，不写进插件文案、也不写进工具描述。开场白、`/healthz` 的 `books`、`search_book` 的结果各自回报当前书目，加书只需重启服务，客户端不用改。
+- **数据版本**：`kb_version` = 服务版本 + 数据内容哈希（如 `1.8.0+d-61e35c751a`），随 `calculate` / `lookup_table` 回传。用内容哈希而非时间戳，同样的数据在任何机器上算出同一个值，才能拿来比对。没有它，本机部署会出现“同事 A 和新同事 B 答案不同却都带页码”。
 
 ## 当前状态
 
@@ -215,4 +220,9 @@ DSH 插件 bundle：`package.json`、`cordis.patch.yml`、README。约 50 行，
 - [x] `scripts/bootstrap.ps1` + `.sh`（light / full / pipeline / dev）+ 启动自检 `preflight`
 - [x] 服务端 HTTP 形态：streamable-http + Bearer + `/healthz`；`deploy/` 镜像、compose、Caddy、systemd
 - [x] 插件改为远端连接（本机不再需要 Python）
-- [ ] 首批提交（DSH 工作区策略禁止写 `.git`，需在完全权限或本机终端执行）
+- [x] 插件 bundle 重做：中英文标题/描述（`locale/`）、原创图标、README 详情页、连接配置；并修好 Profile 里指向已删旧工作区的悬空安装
+- [x] 插件兼容服务端升级：工具清单随服务端下发，`reconnect` 自动回连，`failOnStartupError: false` 保证服务不可达时 DSH 照常启动，`url` 可由 `PUMP_KB_URL` 覆盖
+- [x] 多书就绪：开场白与 `/healthz` 自报书目，`read_page` / `get_figure` 跨书唯一定位、歧义时返回 `candidates` 要求指定；插件文案不再列举具体书
+- [x] 全量体检：修掉绑 `127.0.0.1` 时反代请求被 421 拒的 Host 校验问题、`lookup_table` 传非数值键抛异常、`book` 参数未校验可穿出 `books/`、systemd 只写目录缺失导致启动失败
+- [x] `get_figure` 改为**内联图片**（PNG 随结果返回，中位 12 KB、最大 210 KB），本机不必访问服务器文件系统；`inline=false` 可只要元数据
+- [ ] 本机 20 个文件的改动尚未提交（DSH 工作区策略禁止写 `.git`，需在完全权限或本机终端执行）

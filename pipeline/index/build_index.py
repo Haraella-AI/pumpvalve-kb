@@ -37,10 +37,10 @@ def main():
     if not bm25_only:
         from sentence_transformers import SentenceTransformer  # noqa: PLC0415
 
-        model_path = paths.model_path() or "BAAI/bge-m3"
-        print("model:", model_path)
+        model_ref = paths.model_path() or "BAAI/bge-m3"
+        print("model:", model_ref)
         t0 = time.time()
-        model = SentenceTransformer(model_path, device="cpu")
+        model = SentenceTransformer(model_ref, device="cpu")
         model.max_seq_length = 512
 
         texts = [(r.get("embed_text") or r["text"])[:2000] for r in rows]
@@ -48,7 +48,10 @@ def main():
                            show_progress_bar=True, convert_to_numpy=True)
         print("encode %.1fs -> %s" % (time.time() - t0, emb.shape))
         np.save(os.path.join(out, "embeddings.npy"), emb.astype(np.float32))
-        dim, model_name = int(emb.shape[1]), model_path
+        dim = int(emb.shape[1])
+        # 记模型 ID 而不是本机路径：同一份索引换机器/进容器仍然可用。
+        # 显式设了 PUMP_KB_MODEL 时按原样记，那是使用者的明确选择。
+        model_name = os.environ.get("PUMP_KB_MODEL") or "BAAI/bge-m3"
 
     # BM25：jieba 分词，与检索端的切词保持一致
     import jieba  # noqa: PLC0415

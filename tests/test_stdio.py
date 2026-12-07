@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """按 bundle 的启动方式，用 stdio 真连一次，确认 7 个工具对外可用。"""
 import asyncio
+import base64
 import json
 import os
 import sys
@@ -62,8 +63,13 @@ async def main():
             print("lookup_table(t22_12_flush, 100) -> %s %s | %s"
                   % (d["value"], d["unit"], d["cite"]))
 
-            d = payload(await s.call_tool("get_figure", {"fig_id": "图5-17"}))
+            res = await s.call_tool("get_figure", {"fig_id": "图5-17"})
+            d = payload(res)
+            imgs = [b for b in res.content if getattr(b, "type", "") == "image"]
             print("get_figure(图5-17) ->", d.get("caption"))
+            print("   图片:", [f"{len(base64.b64decode(b.data))} B {b.mime_type}" for b in imgs])
+            assert imgs, "stdio 下 get_figure 也应内联图片"
+            assert base64.b64decode(imgs[0].data)[:4] == b"\x89PNG"
 
 
 if __name__ == "__main__":

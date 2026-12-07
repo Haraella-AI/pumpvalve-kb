@@ -3,26 +3,40 @@
 #   cp .env.example .env && 改掉 PUMP_KB_TOKEN
 #   docker compose up -d --build
 #
+# 默认全装（向量 + BM25）。只要 BM25 时：
+#   docker compose build --build-arg TIER=light
+#
 # 端口只绑 127.0.0.1：对外由 Caddy/Nginx 终结 TLS，不要把 8848 直接暴露到公网。
 services:
   pump-kb:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: pumpvalve-kb:1.7.0
+      args:
+        TIER: full
+    image: pumpvalve-kb:1.8.0-full
     container_name: pump-kb
     restart: unless-stopped
     env_file: .env
     ports:
       - "127.0.0.1:8848:8848"
+    volumes:
+      # 模型 2.2 GB 不放镜像里：首次检索下载到这里，之后重启复用
+      - pump-kb-models:/models
+      # 若已把模型拷到服务器（../data/models/bge-m3），可改为挂载它：离线可用、免下载
+      # - ../data/models/bge-m3:/models/bge-m3:ro
+      #   （同时在 .env 里设 PUMP_KB_MODEL=/models/bge-m3）
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8848/healthz',timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 20s
+      start_period: 30s
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  pump-kb-models:

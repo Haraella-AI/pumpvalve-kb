@@ -26,6 +26,7 @@ jieba.cache
 data/index/
 data/release/
 data/work/
+data/models/
 *.npy
 *.pkl
 books/*/chunks/chunk_stats_v2.json

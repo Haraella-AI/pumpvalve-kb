@@ -18,12 +18,14 @@ ExecStart=/opt/pumpvalve-kb/.venv/bin/python -m server.pump.server --http --host
 Restart=always
 RestartSec=3
 
-# 服务只读，不需要写权限
+# 服务只读，只需要写 HF_HOME（默认在 data/work 下）。
+# 路径前的 "-" 是必需的：data/work 不在 git 里，新克隆的服务器上可能不存在，
+# 没有 "-" 时 systemd 会因 ReadWritePaths 指向不存在的目录而启动失败。
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/opt/pumpvalve-kb/data/work
+ReadWritePaths=-/opt/pumpvalve-kb/data/work
 
 [Install]
 WantedBy=multi-user.target

@@ -26,23 +26,26 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
-from mcp.server.mcpserver import MCPServer  # noqa: E402
+from mcp.server.mcpserver import MCPServer, Image  # noqa: E402
+from mcp.server.transport_security import TransportSecuritySettings  # noqa: E402
+from mcp.types import TextContent  # noqa: E402
 
-from server.common import catalog, paths  # noqa: E402
+from server.common import catalog, paths, version  # noqa: E402
 
-INSTRUCTIONS = """本服务提供《现代泵理论与设计》（关醒凡编著，中国宇航出版社 2011 年，859 页）的知识检索与计算。
-
-使用规则：
+_RULES = """使用规则：
 1. 用户提出泵相关问题时，必须先调用 search_book 检索，不得凭记忆作答。
    只关心机械（材料/强度/密封）或化工（介质/腐蚀）内容时，传 scope（如 "mechanical"）
    缩小学科范围；不传则查本服务适用的全部书目，结果里的 book 字段标明来自哪本。
 2. 检索结果不足或片段不完整时，可换关键词重试，或用 read_page 读取该页完整原文。
-3. 回答必须标注出处，格式：[第X章 X.X，第P页]；涉及插图时注明"图X-Y"。
+   多本书时 read_page / get_figure 会自己找到唯一含该项的书；同一页码在多本书里都有时
+   会要求你用 book 指定，别猜。
+3. 回答必须标注出处，格式：[书名 第X章 X.X，第P页]；只有一本书时可省略书名。
+   涉及插图时注明"图X-Y"。get_figure 会把图片本身一并返回，看图说话，不要凭题注猜内容。
 4. 数值、公式、系数只能来自检索结果、read_page 原文、calculate 或 lookup_table 的返回值，
    禁止自行心算、推算或补全。
 5. 凡需要算出具体数值的问题，必须走 list_formulas → calculate，或 list_tables → lookup_table，
-   不要照着检索到的公式文本自己算。书本印刷值本身可能印错（如 p692 的 pv 印成 4.68，实为 4.61），
-   工具返回值才是准的。任何中间值（包括"如果换个参数会怎样"）也必须走工具，不许心算。
+   不要照着检索到的公式文本自己算。原书印刷值本身可能印错（如 p692 的 pv 印成 4.68，
+   本库按 4.61 录入），工具返回值才是准的。中间值（包括"如果换个参数会怎样"）也必须走工具。
 6. calculate 返回里的 lookups 是公式内部查表得到的系数（如 k、ηt），引用时用它的值和页码。
    lookup_table 返回里若带 warning 字段，必须原样转述（说明"书上印 X，本库按 Y"）。
 7. 遇到电机极数、传动方式、材料、口径这类离散选型，先 list_tables 看有没有对应的表
@@ -57,7 +60,7 @@ INSTRUCTIONS = """本服务提供《现代泵理论与设计》（关醒凡编�
    它们已经把许用值查出来并比完了，返回 verdict（合格/超限/不合格）和 conclusion（一句话结论），
    照 conclusion 说，不要自己再比一次。
 8. 引用格式里不许出现"X.X"这类占位章节号；查不到准确小节就只写章节和页码。
-9. 检索结果与问题无关时，明确回答"本书未涉及该内容"，不要用通用知识替代。
+9. 检索结果与问题无关时，明确回答"知识库未涉及该内容"，不要用通用知识替代。
 10. 多轮追问时，每次都要用本轮问题重新检索，不要沿用上一轮的证据。
 
 计算类问题的典型路径：
@@ -69,7 +72,45 @@ INSTRUCTIONS = """本服务提供《现代泵理论与设计》（关醒凡编�
 强度与临界转速、轴封、材料、典型结构。
 """
 
-VERSION = "1.7.0"
+
+def _library() -> list:
+    """本服务当前能用的书。书目由 books/*/book.yaml 决定，不在文案里写死。
+
+    读坏了不该让服务起不来：返回空列表，由 preflight 报出真正的原因。
+    """
+    try:
+        return catalog.select(applies_to="pump")
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _library_summary() -> list[dict]:
+    return [{"slug": b.slug, "title": b.title, "domains": list(b.domains)} for b in _library()]
+
+
+def _instructions() -> str:
+    """开场白按实际收录的书生成——加书不用改这段文案，也不用改客户端。"""
+    books = _library()
+    if not books:
+        head = "本服务提供泵与阀门设计知识的检索与计算。当前没有可用书目，请先建库。"
+        return head + "\n\n" + _RULES
+
+    lines = [f"本服务提供泵与阀门设计知识的检索与计算，当前收录 {len(books)} 本书："]
+    for b in books:
+        by = f"（{'、'.join(b.authors)}）" if b.authors else ""
+        lines.append(f"  - 《{b.title}》{by}  slug={b.slug}")
+    lines.append("书目由服务器端决定，检索结果里的 book 字段标出来自哪本；"
+                 "新增书不需要换客户端，也不影响已有引用格式。")
+    return "\n".join(lines) + "\n\n" + _RULES
+
+
+INSTRUCTIONS = _instructions()
+
+VERSION = version.SERVICE_VERSION
+
+# 单张图内联上限。本书 1,249 张插图最大 210 KB（中位 12 KB），4 MB 是给后续书的富余：
+# 万一某本书的插图是整页扫描，宁可不发，也不要一次吐几 MB 的 base64。
+MAX_INLINE_BYTES = 4 * 1024 * 1024
 
 server = MCPServer(name="pump-kb", instructions=INSTRUCTIONS, version=VERSION)
 
@@ -93,11 +134,24 @@ def _searcher(scope: str = ""):
     return _state[("search", scope)], _terms(scope)
 
 
+class _UnknownBook(Exception):
+    """调用方给了一个没登记的书目 slug。"""
+
+
 def _book_data(book: str = ""):
-    """按书加载整页与插图索引；page/fig 的编号只在单本内有意义。"""
+    """按书加载整页与插图索引；page/fig 的编号只在单本内有意义。
+
+    slug 来自调用方，且会被拼进文件路径，所以必须先在书目登记里核实——
+    否则 ``book="../../deploy"`` 这种输入等于让外部决定读哪个文件。
+    """
     slug = book or paths.DEFAULT_BOOK
     key = ("kb", slug)
     if key not in _state:
+        try:
+            catalog.get(slug)                    # 只认 books/<slug>/book.yaml 登记过的
+        except KeyError as e:
+            raise _UnknownBook(e.args[0]) from None
+
         pages = {}
         with open(paths.pages_path(slug), encoding="utf-8") as f:
             for line in f:
@@ -113,12 +167,47 @@ def _book_data(book: str = ""):
     return _state[key]
 
 
+def _book_or_error(book: str):
+    """(数据, 错误 JSON)：把"没这本书"变成一条人话，而不是 FileNotFoundError 堆栈。"""
+    try:
+        return _book_data(book), None
+    except _UnknownBook as e:
+        return None, json.dumps({"error": str(e), "book": book}, ensure_ascii=False)
+
+
+def _loaded_books(exclude: str = ""):
+    """按登记顺序产出其余书的数据；读不出来的书跳过，不牵连其他书。"""
+    for b in _library():
+        if b.slug == exclude:
+            continue
+        try:
+            yield _book_data(b.slug)
+        except (OSError, ValueError, _UnknownBook):
+            continue
+
+
+def _title_of(slug: str) -> str:
+    for b in _library():
+        if b.slug == slug:
+            return b.title
+    return slug
+
+
+def _fig_in(d, key: str):
+    """先精确匹配，再退化到子串——图号在各书里的写法不完全统一。"""
+    fig = d["figures"].get(key)
+    if fig:
+        return fig
+    cand = [v for k, v in d["figures"].items() if key and key in k]
+    return cand[0] if cand else None
+
+
 @server.tool()
 def search_book(query: str, top_k: int = 5, scope: str = "") -> str:
-    """检索《现代泵理论与设计》原文。
+    """检索知识库原文（可跨多本书，按 RRF 融合各书排名）。
 
     返回若干条证据，每条含书、章节、书页码、原文片段，以及该片段所在小节的完整上下文。
-    用于回答泵专业问题：理论、计算、选型、结构、故障、材料等。
+    用于回答泵与阀门专业问题：理论、计算、选型、结构、故障、材料等。
 
     Args:
         query: 检索词或问题，中文，尽量包含专业术语（如"汽蚀余量 计算"）。
@@ -159,17 +248,39 @@ def read_page(book_page: int, book: str = "") -> str:
     当检索片段被截断、或需要看公式/表格的完整上下文时使用。
     书页码可在检索结果的 book_page 字段中得到。
 
+    不传 book 时：先查默认书；默认书没有这一页，再找唯一含该页的其它书。
+    同一页码在多本书里都有时不会替你选，返回 candidates 要求指定 book。
+
     Args:
-        book_page: 书页码（印刷页码），1-847。
+        book_page: 书页码（印刷页码）。
         book: 书目 slug（如结果里的 book 字段）；只有一本书时可省略。
     """
-    d = _book_data(book)
-    p = d["pages"].get(int(book_page))
+    d, err = _book_or_error(book)
+    if err:
+        return err
+
+    page = int(book_page)
+    p = d["pages"].get(page)
+    if not p and not book:
+        others = [o for o in _loaded_books(exclude=d["slug"]) if o["pages"].get(page)]
+        if len(others) == 1:
+            d, p = others[0], others[0]["pages"][page]
+        elif len(others) > 1:
+            return json.dumps({
+                "error": "这一页在多本书里都有，请用 book 指定",
+                "book_page": page,
+                "candidates": [{"book": o["slug"], "title": _title_of(o["slug"])}
+                               for o in others],
+            }, ensure_ascii=False)
+
     if not p:
-        return json.dumps({"error": "未找到该页", "book_page": book_page,
-                           "book": d["slug"]}, ensure_ascii=False)
+        out = {"error": "未找到该页", "book_page": page, "book": d["slug"]}
+        if not book:
+            out["books_checked"] = [b.slug for b in _library()]
+        return json.dumps(out, ensure_ascii=False)
     return json.dumps({
         "book": d["slug"],
+        "title": _title_of(d["slug"]),
         "book_page": p["book_page"],
         "pdf_page": p["pdf_page"],
         "text": p["text"][:6000],
@@ -178,24 +289,59 @@ def read_page(book_page: int, book: str = "") -> str:
 
 
 @server.tool()
-def get_figure(fig_id: str, book: str = "") -> str:
-    """按图号查询插图信息。
+def get_figure(fig_id: str, book: str = "",
+               inline: bool = True) -> list[TextContent | Image]:
+    """按图号查询插图，并把图片本身一并返回。
+
+    服务器部署时"路径"对本机毫无意义（图在服务器的 books/ 下），所以默认直接内联 PNG，
+    客户端拿到的就是能看的那张图。题注、书页码、尺寸仍在同一条文本块里，供引用。
 
     Args:
-        fig_id: 图号，如 "图6-26"；也接受带空格的写法。
-        book: 书目 slug；只有一本书时可省略。
+        fig_id: 图号，如 "图6-26"；也接受带空格、长破折号（图6—26）的写法。
+        book: 书目 slug；省略时先查默认书，没有这个图号再找唯一含它的书。
+        inline: 默认 true 内联图片；客户端不能显示图片、或只想取题注时传 false。
     """
-    d = _book_data(book)
+    d, err = _book_or_error(book)
+    if err:
+        return [TextContent(type="text", text=err)]
     key = str(fig_id).replace(" ", "").replace("—", "-").replace("–", "-")
-    fig = d["figures"].get(key)
+    fig = _fig_in(d, key)
+    if not fig and not book:
+        hits = [(o, f) for o in _loaded_books(exclude=d["slug"])
+                for f in [_fig_in(o, key)] if f]
+        if len(hits) == 1:
+            d, fig = hits[0]
+        elif len(hits) > 1:
+            return [TextContent(type="text", text=json.dumps({
+                "error": "这个图号在多本书里都有，请用 book 指定",
+                "fig_id": fig_id,
+                "candidates": [{"book": o["slug"], "title": _title_of(o["slug"]),
+                                "caption": f.get("caption", "")} for o, f in hits],
+            }, ensure_ascii=False))]
     if not fig:
-        # 模糊匹配
-        cand = [v for k, v in d["figures"].items() if key and key in k]
-        fig = cand[0] if cand else None
-    if not fig:
-        return json.dumps({"error": "未找到该图", "fig_id": fig_id,
-                           "book": d["slug"]}, ensure_ascii=False)
-    return json.dumps({**fig, "book": d["slug"]}, ensure_ascii=False)
+        out = {"error": "未找到该图", "fig_id": fig_id, "book": d["slug"]}
+        if not book:
+            out["books_checked"] = [b.slug for b in _library()]
+        return [TextContent(type="text", text=json.dumps(out, ensure_ascii=False))]
+
+    png = paths.figures_path(d["slug"]) / os.path.basename(str(fig["path"]))
+    meta = {"inlined": False}
+    block = None
+    if inline and png.exists():
+        size = png.stat().st_size
+        if size <= MAX_INLINE_BYTES:
+            meta = {"inlined": True, "mime_type": "image/png", "bytes": size}
+            block = Image(path=png)
+        else:
+            meta = {"inlined": False,
+                    "reason": f"图片 {size / 1e6:.1f} MB 超过内联上限 "
+                              f"{MAX_INLINE_BYTES / 1e6:.0f} MB"}
+    elif inline:
+        meta = {"inlined": False, "reason": "图片文件不存在"}
+
+    text = json.dumps({**fig, "book": d["slug"], "title": _title_of(d["slug"]),
+                       "image": meta}, ensure_ascii=False)
+    return [TextContent(type="text", text=text)] + ([block] if block else [])
 
 
 @server.tool()
@@ -258,12 +404,13 @@ def calculate(formula_id: str, params: dict) -> str:
     if isinstance(out["value"], tuple):
         out["value"] = list(out["value"])
     out["cite"] = f"{item.chapter} {item.book_page} 页"
+    out["kb_version"] = version.kb_version()
     return json.dumps(out, ensure_ascii=False)
 
 
 @server.tool()
 def list_tables(query: str = "", chapter: str = "") -> str:
-    """列出可查询的系数表（54 张）。用于"这个系数该取多少"的情况。
+    """列出可查询的系数表。用于"这个系数该取多少"的情况。
 
     都不填则返回全部表的一行摘要；给 query 或 chapter 则过滤。
 
@@ -297,9 +444,10 @@ def lookup_table(table_id: str, key, column: str = "") -> str:
                            "similar": [k for k in t.TABLES if table_id.lower() in k.lower()][:5]},
                           ensure_ascii=False)
     tab = t.TABLES[table_id]
-    k = _coerce_key(tab, key)
     try:
-        out = t.lookup(table_id, k, column or None)
+        # 键的转型也在这里做：数值表收到 "abc" 只该回一条人话，
+        # 不该让 ValueError 冒成 MCP 层的堆栈
+        out = t.lookup(table_id, _coerce_key(tab, key), column or None)
     except Exception as e:  # noqa: BLE001
         return json.dumps({
             "error": str(e),
@@ -309,6 +457,7 @@ def lookup_table(table_id: str, key, column: str = "") -> str:
             "note": tab.get('note', ''),
         }, ensure_ascii=False)
     out["cite"] = f"{tab['label']}，第{tab['book_page']}页"
+    out["kb_version"] = version.kb_version()
     return json.dumps(out, ensure_ascii=False)
 
 
@@ -472,14 +621,14 @@ def _list_tables(query: str, chapter: str):
     return {"count": len(items), "tables": items}
 
 
-_CH_MAP = {4: '4', 6: '6', 8: '8', 9: '9', 11: '11', 15: '15', 16: '16', 19: '19', 20: '20', 21: '21', 22: '22'}
+_CH_MAP_PAGES = ((0, 79, '4'), (80, 189, '6'), (190, 302, '8'), (303, 362, '9'),
+                 (363, 423, '11'), (424, 490, '15'), (491, 529, '16'),
+                 (530, 599, '19'), (600, 623, '20'), (624, 677, '21'), (678, 900, '22'))
 
 
 def _table_chapter(row):
     p = row["book_page"]
-    for lo, hi, ch in ((0, 79, '4'), (80, 189, '6'), (190, 302, '8'), (303, 362, '9'),
-                       (363, 423, '11'), (424, 490, '15'), (491, 529, '16'),
-                       (530, 599, '19'), (600, 623, '20'), (624, 677, '21'), (678, 900, '22')):
+    for lo, hi, ch in _CH_MAP_PAGES:
         if lo <= p <= hi:
             return ch
     return ''
@@ -514,6 +663,26 @@ def _arg(name: str, default):
     return default
 
 
+def _transport_security() -> TransportSecuritySettings:
+    """Host 白名单。默认关掉，而不是交给 SDK 按 host 自动决定。
+
+    坑在这里：mcp 只要看到 host 是 127.0.0.1/localhost 就自动只放行 localhost，
+    而部署形态是「Caddy 终结 TLS 后把原始 Host 转发进来」（见 deploy/Caddyfile 的
+    header_up Host {host}）。照 deploy/pump-kb.service 那样绑 127.0.0.1，外部域名
+    的请求会一律 421 Misdirected Request——服务健康、日志干净、就是调不通。
+
+    服务本身有 Bearer 鉴权，且对外域名只有部署者知道，所以默认不按 Host 拦。
+    真要白名单（比如防 DNS rebinding）就用 PUMP_KB_ALLOWED_HOSTS 显式列出，
+    逗号分隔，支持 "pump.example.com" 与 "pump.example.com:443"。
+    """
+    allowed = [h.strip() for h in os.environ.get("PUMP_KB_ALLOWED_HOSTS", "").split(",")
+               if h.strip()]
+    if not allowed:
+        return TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    return TransportSecuritySettings(enable_dns_rebinding_protection=True,
+                                     allowed_hosts=allowed)
+
+
 class _Guard:
     """给 MCP 的 ASGI 应用套一层：Bearer 鉴权 + /healthz。
 
@@ -535,7 +704,9 @@ class _Guard:
             from starlette.responses import JSONResponse  # noqa: PLC0415
 
             return await JSONResponse({"status": "ok", "server": "pump-kb",
-                                       "version": VERSION})(scope, receive, send)
+                                       "version": VERSION,
+                                       "kb_version": version.kb_version(),
+                                       "books": _library_summary()})(scope, receive, send)
 
         if self.token and path.startswith(self.mcp_path):
             header = ""
@@ -574,7 +745,11 @@ def main():
     import uvicorn  # noqa: PLC0415
 
     host = _arg("--host", "0.0.0.0")
-    port = int(_arg("--port", "8848"))
+    try:
+        port = int(_arg("--port", "8848"))
+    except ValueError:
+        print(f"[pump-kb] --port 需要整数，收到 {_arg('--port', '')!r}", file=sys.stderr)
+        sys.exit(2)
     token = _arg("--token", os.environ.get("PUMP_KB_TOKEN", "")) or ""
 
     # 无状态 + JSON 响应：每个请求独立，便于多副本与反代，也不依赖 SSE 长连接
@@ -583,6 +758,7 @@ def main():
         json_response=True,
         stateless_http=True,
         host=host,
+        transport_security=_transport_security(),
     )
     app = _Guard(app, token)
 

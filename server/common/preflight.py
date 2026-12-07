@@ -94,6 +94,22 @@ def check(book: str | None = None) -> list[Item]:
             items.append(Item("warn", "index:embeddings", "缺失，检索退回 BM25",
                               "python -m pipeline.run --stages index"))
 
+    # 向量模型：轻装可没有，全装没有就会静默降级成 BM25——所以要显式报出来
+    try:
+        import os  # noqa: PLC0415
+
+        mp = paths.model_path()
+        if mp and os.path.exists(mp):
+            items.append(Item("ok", "model", f"{Path(mp).name} · {_rel(Path(mp))}"))
+        elif mp:
+            items.append(Item("warn", "model", f"未缓存：{mp}",
+                              "全装首次检索会下载，或把模型放进 data/models/"))
+        else:
+            items.append(Item("warn", "model", "未找到向量模型",
+                              "轻装可忽略；全装需 data/models/bge-m3 或 PUMP_KB_MODEL"))
+    except Exception as e:  # noqa: BLE001
+        items.append(Item("warn", "model", str(e), "不影响 BM25 检索与计算"))
+
     # 计算资产
     try:
         from compute import formulas, tables  # noqa: PLC0415
@@ -102,6 +118,14 @@ def check(book: str | None = None) -> list[Item]:
         items.append(Item("ok", "compute:formulas", f"{len(formulas.REGISTRY)} 条"))
     except Exception as e:  # noqa: BLE001
         items.append(Item("error", "compute", str(e), "检查 compute/ 是否完整"))
+
+    # 版本指纹：两组数字不同 = 两台机器的答案可能不同
+    try:
+        from server.common import version  # noqa: PLC0415
+
+        items.append(Item("ok", "kb_version", version.kb_version(slug)))
+    except Exception as e:  # noqa: BLE001
+        items.append(Item("warn", "kb_version", str(e), "版本指纹不可用，不影响计算"))
 
     return items
 

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 # server/common/paths.py -> server/common -> server -> 仓库根
@@ -57,11 +58,51 @@ def index_dir(book: str | None = None) -> Path:
     return base
 
 
-def model_path() -> str | None:
-    """向量模型位置：环境变量优先，其次 index_meta.json，最后交给 HF 缓存。
+def models_dir() -> Path:
+    """本地模型缓存：data/models/<name>/，不进版本库、不进镜像。"""
+    return DATA_DIR / "models"
 
-    存的是绝对路径时先确认它还在——换机器后旧路径会失效，
-    与其让 SentenceTransformer 抛错再退回 BM25，不如直接返回 None 走 HF 模型名。
+
+def _local_models() -> list[Path]:
+    d = models_dir()
+    if not d.exists():
+        return []
+    return sorted(p for p in d.iterdir() if p.is_dir() and (p / "config.json").exists())
+
+
+def _prefer_local(spec: str) -> str:
+    """HuggingFace 模型 ID → 仓库内同名目录（存在才用，否则仍返回 ID 交给 HF）。"""
+    if "/" in spec:
+        cand = models_dir() / spec.rsplit("/", 1)[-1]
+        if (cand / "config.json").exists():
+            return str(cand)
+    return spec
+
+
+def _resolve_model(spec: str | None) -> str | None:
+    """把 index_meta 里的 model 字段解析成“能直接交给 SentenceTransformer 的值”。
+
+    三种情况：
+      - 本地目录存在 → 用这个路径；
+      - 像路径但不存在（换机器、或 Windows 路径跑到 Linux 容器里）→ None，交给回退逻辑；
+      - 其余当作 HuggingFace 模型 ID（"BAAI/bge-m3" 本身带斜杠，不能一概当路径）。
+    """
+    if not spec:
+        return None
+    spec = str(spec).strip()
+    if os.path.exists(spec):
+        return spec
+    if spec.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", spec):
+        return None
+    return spec
+
+
+def model_path() -> str | None:
+    """向量模型的取值顺序：环境变量 → 书目录里的本地缓存 → HF 缓存。
+
+    index_meta.json 里记的是**模型 ID**（如 BAAI/bge-m3），不是某台机器的路径，
+    这样同一份索引在 Windows、Linux、容器里都能用。本地缓存在 data/models/<name>/，
+    有就用，没有就交给 HuggingFace 下载到 HF_HOME。
     """
     env = os.environ.get("PUMP_KB_MODEL")
     if env:
@@ -69,14 +110,24 @@ def model_path() -> str | None:
 
     import json
 
+    spec = None
     meta = index_dir() / "index_meta.json"
     if meta.exists():
         try:
-            p = json.loads(meta.read_text(encoding="utf-8")).get("model")
+            spec = json.loads(meta.read_text(encoding="utf-8")).get("model")
         except (OSError, ValueError):
-            return None
-        if p and (not os.path.isabs(p) or os.path.exists(p)):
-            return p
+            spec = None
+
+    resolved = _resolve_model(spec)
+    if resolved:
+        if os.path.exists(resolved):
+            return resolved
+        return _prefer_local(resolved)
+
+    # 索引没记模型、或记的是失效路径：仓库里只有一个模型目录时就用它
+    local = _local_models()
+    if len(local) == 1:
+        return str(local[0])
     return None
 
 

@@ -6,7 +6,7 @@
 | 服务端 | `server/pump/server.py`（Python，MCP SDK 2.x 的 `MCPServer`），部署在服务器 |
 | 数据 | `books/modern-pump-design/`（语料）+ `compute/`（公式与表）+ `data/index/`（索引），随镜像 |
 | 工具命名空间 | `mcp__pump__*` |
-| 工具数 | 7（3 检索 + 4 计算），服务版本 1.7.0 |
+| 工具数 | 7（3 检索 + 4 计算），服务版本 1.8.0 |
 | 状态 | 7 个工具已通过真实 streamable-http + Bearer 验证 |
 
 ---
@@ -37,8 +37,8 @@
 | 工具 | 入参 | 返回 |
 |---|---|---|
 | `search_book` | `query`（中文，建议带术语）、`top_k`（1–8，默认 5）、`scope`（学科标签，可省略） | 每条含 book / chapter / section / book_page / text / parent_excerpt |
-| `read_page` | `book_page`（印刷页码）、`book`（书目 slug，单书时可省略） | 该页完整原文（≤6,000 字） |
-| `get_figure` | `fig_id`（如 `图6-26`，兼容 `图6—26`）、`book`（同上） | 题注、书页码、路径、尺寸、bbox |
+| `read_page` | `book_page`（印刷页码）、`book`（书目 slug，可省略） | 该页完整原文（≤6,000 字）+ 书名 |
+| `get_figure` | `fig_id`（如 `图6-26`，兼容 `图6—26`）、`book`（同上）、`inline`（默认 `true`） | **图片本身**（PNG 随结果内联）+ 题注、书页码、尺寸、bbox |
 
 ### 多书与 scope
 
@@ -51,14 +51,25 @@
 在此基础上再按学科收窄。结果里的 `book` 字段标明出处，`read_page` / `get_figure` 可传回它来定位。
 没有书匹配时会返回 `没有书匹配 scope=...` 并提示检查 `book.yaml`，不会静默返回空列表。
 
+**书目不在客户端写死。** 加一本书只需在服务器上建库、重启服务：
+
+- 开场白（server instructions）按实际书目生成，列出名与 slug；
+- `/healthz` 的 `books` 字段回报 slug / 书名 / domains；
+- `search_book` 的 `books` 字段回报本次覆盖的 slug；
+- 工具清单与参数 schema 也由服务端下发，插件不用改、不用重装。
+
+**页码/图号在多本书之间怎么定位**：`book` 省略时，先查默认书；默认书没有该项，再找
+唯一含它的那本。两本以上都有时会返回 `candidates` 要求指定 `book`，绝不替你选。
+显式传了 `book` 就只查那一本——找不到就是找不到，不会偷偷换成别的书。
+
 **计算**
 
 | 工具 | 入参 | 返回 |
 |---|---|---|
 | `list_formulas` | `query`（关键词，空格分词取"与"）、`chapter`；都不填给章节索引 | id / 名称 / 书页 / **参数名及单位** / 返回单位 |
-| `calculate` | `formula_id`、`params`（字典，键名与参数名一致） | value / unit / book_page / latex / validity / **lookups** / cite |
+| `calculate` | `formula_id`、`params`（字典，键名与参数名一致） | value / unit / book_page / latex / validity / **lookups** / cite / **kb_version** |
 | `list_tables` | `query`、`chapter`；都不填返回 54 张表摘要 | table_id / 表号 / 名称 / 书页 / 键 / 列 |
-| `lookup_table` | `table_id`、`key`、`column`（多列表必填） | value / unit / book_page / note / **warning** / cite |
+| `lookup_table` | `table_id`、`key`、`column`（多列表必填） | value / unit / book_page / note / **warning** / cite / **kb_version** |
 
 ### 为什么要有计算工具
 
@@ -114,7 +125,7 @@
 
 ## 四、配置
 
-`plugin/cordis.patch.yml`：
+`plugin/cordis.patch.yml`（生产形态，本机不装 Python）：
 
 ```yaml
 - insert:
@@ -122,18 +133,31 @@
       name: '@deepseek-ai/dsh-mcp-client'
       config:
         serverName: pump
-        transport: stdio
-        command: 'D:\Documents\Workspace\pumpvalve-kb\.venv\Scripts\python.exe'
-        args: ['D:\Documents\Workspace\pumpvalve-kb\server\pump\server.py']
-        cwd: 'D:\Documents\Workspace\pumpvalve-kb'
-        env: { PYTHONIOENCODING: utf-8, HF_HUB_OFFLINE: '1' }
+        transport: streamable-http
+        url: !!js "process.env.PUMP_KB_URL || 'https://pump.example.com/mcp'"
+        headers:
+          Authorization: 'Bearer ${credential:PUMP_KB_TOKEN}'
+        expandTemplates: true
+        toolCallTimeoutMs: 180000
         startupTimeoutMs: 60000
-        toolCallTimeoutMs: 120000
-        failOnStartupError: true
+        maxInstructionBytes: 65536
+        failOnStartupError: false
+        reconnect:
+          enabled: true
+          initialDelayMs: 500
+          maxDelayMs: 30000
+          maxAttempts: 20
 ```
 
-`toolCallTimeoutMs` 设 120 秒，是因为**首次检索要加载 bge-m3 模型**（实测冷启动 38.7 秒），后续调用在 1 秒内。
+三处可改：`url`（或设 `PUMP_KB_URL` 环境变量覆盖）、`serverName`（多套环境时区分）、DSH 凭据里的 `PUMP_KB_TOKEN`。
+`Bearer ` 前缀写在配置里，凭据值只填 token 本身。
+
+`toolCallTimeoutMs` 设 180 秒，是因为**首次检索要加载 bge-m3 模型**（实测冷启动 38.7 秒），后续调用在 1 秒内。
 计算类工具不加载模型，毫秒级返回。
+
+`failOnStartupError: false` 是刻意的：远端偶发不可达时 DSH 仍能启动，只是这组工具暂不可用。
+`reconnect` 负责服务重启、重建镜像后自动回连，不必重启 DSH。
+本机直连做开发时的 stdio 配置见第六节。
 
 ## 五、安装与验证
 
@@ -141,7 +165,8 @@
 
 1. `cd deploy && cp .env.example .env`，把 `PUMP_KB_TOKEN` 换成随机值；
 2. `docker compose up -d --build`（或 systemd：见 `deploy/README.md`）；
-3. `curl https://<域名>/healthz` → `{"status": "ok", "version": "1.7.0"}`。
+3. `curl https://<域名>/healthz` → `{"status":"ok","version":"1.8.0","kb_version":"1.8.0+d-…","books":[{"slug":"modern-pump-design","title":"现代泵理论与设计"}]}`。
+   书目就在 `books` 里——加书之后这里会自己变，不必改客户端。
 
 **客户端侧（每台本机）**
 
@@ -168,7 +193,7 @@
    - `5.5 装置汽蚀余量的计算方法` p93
    - `5.5 装置汽蚀余量的计算方法`（续表）p93
    - `5.6 汽蚀试验和临界汽蚀余量` p95
-7. 实测计算（真实 streamable-http，server 1.7.0）：
+7. 实测计算（真实 streamable-http，server 1.8.0）：
    - `list_formulas()` → 章节索引，15 章 94 个公式
    - `list_formulas("轴径")` → `shaft_min_diameter` 等（中文逐字兜底生效）
    - `list_formulas("扬程 计算")` → 6 条，泛词"计算"被滤掉，没有抢走选择权
@@ -203,7 +228,11 @@ python -m server.pump.server --http --host 0.0.0.0 --port 8848 --token <token>
 - `--host 0.0.0.0` 且没设 token 时，启动会打印警告（任何人都能调用）；
 - `/healthz` 不需要鉴权，供容器与反代探活；
 - `PUMP_KB_TOKEN` 环境变量等价于 `--token`；
-- 服务是无状态 + JSON 响应，可多副本，不依赖 SSE 长连接。
+- 服务是无状态 + JSON 响应，可多副本，不依赖 SSE 长连接；
+- **Host 头默认不校验**。mcp SDK 只要看到 `--host` 是 `127.0.0.1` 就自动只放行 localhost，
+  而反代会把原始域名转发进来（`deploy/Caddyfile` 的 `header_up Host {host}`），
+  这一层开着会让所有外部请求 421。要开 DNS rebinding 防护就显式写
+  `PUMP_KB_ALLOWED_HOSTS=pump.example.com`（逗号分隔，支持 `域名:端口`）。
 
 ## 七、运维注意
 
@@ -213,6 +242,7 @@ python -m server.pump.server --http --host 0.0.0.0 --port 8848 --token <token>
 | 内存占用 | 全装常驻约 2.1 GB；轻装（BM25）约 147 MB |
 | 索引更新 | 重跑 `pipeline/index` 后 `docker compose up -d --build` |
 | 日志 | `docker logs -f pump-kb`；systemd 用 `journalctl -u pump-kb -f` |
+| 版本漂移 | `kb_version` 随 `calculate` / `lookup_table` 回传；两台机器报出不同值，说明数据版本不一致 |
 | 权限 | 七个工具均为只读，建议在 DSH 权限设置中设为免审批 |
 
 ## 八、产物

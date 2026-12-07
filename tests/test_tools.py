@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """进程内调用 MCP 工具，验证逻辑（不经过 stdio 传输）"""
 import asyncio
+import base64
 import json
 import os
 import sys
@@ -48,8 +49,19 @@ async def main():
     print("\nread_page(87) ->", len(d2["text"]), "字, 截断:", d2["truncated"])
     print("  ", d2["text"][:80].replace("\n", " "))
 
-    d3 = show(await S.server.call_tool("get_figure", {"fig_id": "图6—26"}))
-    print("\nget_figure(图6—26) ->", d3.get("caption"), "| p", d3.get("book_page"), "|", d3.get("path"))
+    res3 = await S.server.call_tool("get_figure", {"fig_id": "图6—26"})
+    d3 = show(res3)
+    imgs = [b for b in res3.content if getattr(b, "type", "") == "image"]
+    print("\nget_figure(图6—26) ->", d3.get("caption"), "| p", d3.get("book_page"),
+          "|", d3.get("image"))
+    assert imgs, "get_figure 必须内联图片：服务器部署时 path 对本机没有意义"
+    assert base64.b64decode(imgs[0].data)[:4] == b"\x89PNG", "内联的应是真 PNG"
+    assert d3["image"]["inlined"] is True and d3["image"]["bytes"] > 0
+
+    only_text = await S.server.call_tool("get_figure", {"fig_id": "图6-26", "inline": False})
+    assert not [b for b in only_text.content if getattr(b, "type", "") == "image"], \
+        "inline=False 时不该带图片"
+    print("get_figure(inline=False) -> 仅文本，", len(show(only_text)["caption"]), "字题注")
 
     d4 = show(await S.server.call_tool("get_figure", {"fig_id": "图99-99"}))
     print("get_figure(不存在) ->", d4)
@@ -64,6 +76,7 @@ async def main():
     c = show(await S.server.call_tool(
         "calculate", {"formula_id": "pipeline_velocity", "params": {"q_m3s": 0.025, "d_m": 0.1}}))
     print("calculate(pipeline_velocity) ->", round(c["value"], 3), c["unit"], "|", c["cite"])
+    assert c["kb_version"].startswith(S.VERSION + "+d-"), c["kb_version"]
 
     c2 = show(await S.server.call_tool(
         "calculate", {"formula_id": "shaft_power", "params": {"q_m3s": 0.025, "h_m": 30, "eta": 0.78}}))
@@ -77,6 +90,7 @@ async def main():
 
     lk = show(await S.server.call_tool("lookup_table", {"table_id": "t8_9_k", "key": 90, "column": "电动机"}))
     print("lookup_table(t8_9_k, 90) ->", lk["value"], "|", lk["cite"])
+    assert lk["kb_version"] == c["kb_version"], "同一进程内两个工具应报同一数据版本"
 
     lk2 = show(await S.server.call_tool("lookup_table", {"table_id": "t8_3_eff_single", "key": 45}))
     print("lookup_table(t8_3_eff_single, 45) ->", lk2["value"], "%")
@@ -152,6 +166,21 @@ async def main():
     print("calculate(shaft_safety_check) ->", sh["value"], "| [n]=", sh["allow_n"], "|", sh["conclusion"])
     assert sh["verdict"] == "不合格" and sh["allow_n"] == 17
     assert sh["lookups"][0]["key"] == "合金钢 1.8", "σs/σ-1=1.83 应就近吸附到 1.8 档"
+
+    # ---------------- 回归：坏输入只该回人话，不该抛异常 ----------------
+    # 键型不对：数值表收到 "abc"，曾经的实现会让 ValueError 冒到 MCP 层
+    bk = show(await S.server.call_tool("lookup_table", {"table_id": "t8_9_k", "key": "abc"}))
+    print("\nlookup_table(键非数值) ->", bk["error"][:44])
+    assert "键是数值" in bk["error"]
+
+    # book 会被拼进文件路径，必须在书目录登记里核实，不能穿出 books/
+    np1 = show(await S.server.call_tool("read_page", {"book_page": 93, "book": "../../deploy"}))
+    print("read_page(book=../../deploy) ->", np1["error"][:44])
+    assert "未登记的书目" in np1["error"]
+
+    np2 = show(await S.server.call_tool("get_figure", {"fig_id": "图6-26", "book": "nope"}))
+    print("get_figure(book=nope) ->", np2["error"][:44])
+    assert "未登记的书目" in np2["error"]
 
 
 if __name__ == "__main__":

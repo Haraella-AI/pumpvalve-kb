@@ -12,11 +12,14 @@
 
 ## 服务器要求
 
-| 项 | 轻装（BM25） | 全装（+语义检索） |
+默认**全装**（向量 + BM25）。语义检索要常驻 bge-m3，内存是硬门槛。
+
+| 项 | 全装（默认） | 轻装（只需 BM25） |
 |---|---|---|
-| 内存 | 256 MB 足够 | **≥ 4 GB**（模型常驻 ~2.1 GB） |
-| 磁盘 | 镜像 ~300 MB | + 模型 2.2 GB |
-| CPU | 1 核 | 2 核 |
+| 内存 | **≥ 4 GB**（模型常驻约 2.1 GB） | 512 MB |
+| 磁盘 | 镜像约 1.6 GB + 模型卷 2.2 GB | 镜像约 400 MB |
+| CPU | 2 核 | 1 核 |
+| 首次检索 | 加载模型约 40 s（不含首次下载） | 无 |
 
 ## 方式 A：Docker（推荐）
 
@@ -31,18 +34,50 @@ curl -s http://127.0.0.1:8848/healthz
 
 端口刻意只绑 `127.0.0.1`，公网访问一律走反向代理。
 
+### 预热模型（可选，推荐）
+
+模型 2.2 GB 不打进镜像，第一次检索时才下载到 `pump-kb-models` 卷——不预热的话，
+上线后第一个提问的人要等下载 + 加载。提前拉一次：
+
+```bash
+docker compose run --rm pump-kb python -c \
+  "from sentence_transformers import SentenceTransformer as S; S('BAAI/bge-m3'); print('model ready')"
+```
+
+下载慢的话，在 `.env` 里加 `HF_ENDPOINT=https://hf-mirror.com`（env_file 会带进容器）。
+
+也可以完全离线：把开发机上的 `data/models/bge-m3/` 整个拷到服务器，按 `docker-compose.yml`
+里的注释改成挂载该目录，并在 `.env` 设 `PUMP_KB_MODEL=/models/bge-m3`。
+
+### 只要 BM25 时
+
+```bash
+docker compose build --build-arg TIER=light
+```
+
+内存可降到 512 MB，镜像小 3 GB，代价是语义检索降级为纯词法（召回 93%，`top_k=8` 时 100%）。
+
 ## 方式 B：systemd + 本机 venv
 
 ```bash
 cd /opt/pumpvalve-kb
-bash scripts/bootstrap.sh light          # 服务器只要轻装
+bash scripts/bootstrap.sh full           # 与镜像同档；模型缓存在 ~/.cache/huggingface
 sudo useradd -r -s /usr/sbin/nologin pumpkb
 sudo chown -R pumpkb:pumpkb /opt/pumpvalve-kb
 echo "PUMP_KB_TOKEN=$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')" | sudo tee /etc/pumpvalve-kb.env
+echo "HF_HOME=/opt/pumpvalve-kb/data/work/hf" | sudo tee -a /etc/pumpvalve-kb.env
 sudo chmod 600 /etc/pumpvalve-kb.env
 sudo cp deploy/pump-kb.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now pump-kb
 curl -s http://127.0.0.1:8848/healthz
+```
+
+这一档的模型缓存在 `data/work/hf`（上面写进了 `HF_HOME`）。先预热一次，别让第一个提问的人等下载：
+
+```bash
+sudo -u pumpkb env HF_HOME=/opt/pumpvalve-kb/data/work/hf \
+  /opt/pumpvalve-kb/.venv/bin/python -c \
+  "from sentence_transformers import SentenceTransformer as S; S('BAAI/bge-m3'); print('model ready')"
 ```
 
 ## TLS 与域名
@@ -106,6 +141,9 @@ docker compose up -d --build
 | 现象 | 原因 |
 |---|---|
 | 401 | `Authorization` 少了 `Bearer ` 前缀，或 token 不一致 |
+| 421 Misdirected Request | 设了 `PUMP_KB_ALLOWED_HOSTS` 但没列上反代转发进来的域名；清空即不校验 Host |
 | 连接超时 | 安全组没放行 443；或 Caddy 未启动 |
-| 首次检索 40 s | 全装首次加载 bge-m3；轻装无此问题 |
+| 首次检索很慢（几分钟） | 在下载 2.2 GB 模型；先按“预热模型”拉一次 |
+| 首次检索 40 s | 模型已就绪，仍在加载进内存；之后毫秒级 |
+| 容器被 OOM kill | 内存不足 4 GB 却用了全装；换 `TIER=light` 或加内存 |
 | `no book matches scope` | 客户端传了服务端没有的学科标签 |

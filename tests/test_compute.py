@@ -41,6 +41,33 @@ def test_criteria():
     assert formulas.calculate("seal_pv_check", p_mpa=0.48, v_mps=9.6, pair="SiC-石墨")["verdict"] == "合格"
 
 
+def test_kb_version():
+    from server.common import version
+
+    v = version.kb_version()
+    assert v.startswith(version.SERVICE_VERSION + "+d-"), v
+    assert v == version.kb_version(), "同进程内应缓存"
+    assert len(version.data_version()) == 12, "d- + 10 位十六进制"
+
+
+def test_model_path_resolution():
+    """index_meta 里可能是模型 ID、失效路径或另一台机器的绝对路径。"""
+    from server.common import paths
+
+    assert paths._resolve_model("BAAI/bge-m3") == "BAAI/bge-m3"
+    assert paths._resolve_model("Qwen/Qwen3-Embedding-0.6B") == "Qwen/Qwen3-Embedding-0.6B"
+    assert paths._resolve_model(r"D:\old\machine\model") is None
+    assert paths._resolve_model("/nonexistent/model") is None
+    assert paths._resolve_model(None) is None
+    assert paths._resolve_model("") is None
+
+    # 仓库里放了本地模型时，模型 ID 应解析到 data/models/<name>
+    local = paths.models_dir() / "bge-m3"
+    if local.exists():
+        assert paths._prefer_local("BAAI/bge-m3") == str(local)
+        assert paths.model_path() == str(local), paths.model_path()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

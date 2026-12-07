@@ -38,7 +38,7 @@ def main() -> int:
     print()
     print(f"结论：{len(items) - len(errors)} 项正常，{len(errors)} 项缺失，{len(warns)} 项可选未装")
     if errors:
-        print("按上面 ↳ 的提示补齐；依赖缺失可跑 scripts/bootstrap.ps1 -Tier light")
+        print("按上面 -> 的提示补齐；依赖缺失可跑 scripts/bootstrap.ps1 -Tier light")
     return 1 if preflight.fatal(items) else 0
 
 

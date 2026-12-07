@@ -10,6 +10,7 @@
     $env:PUMP_KB_URL='http://127.0.0.1:8899/mcp'; $env:PUMP_KB_TOKEN='dev'
 """
 import asyncio
+import base64
 import json
 import os
 import sys
@@ -45,7 +46,17 @@ def expect_401() -> int:
 
 
 async def main() -> int:
-    print("health:", health())
+    try:
+        h = health()
+    except (urllib.error.URLError, OSError) as e:
+        # 这是联调脚本，没起服务是常态：给一句人话，别甩 urlopen 的堆栈
+        print(f"连不上 {base()}/healthz：{e}", file=sys.stderr)
+        print("先起服务，或设 PUMP_KB_URL / PUMP_KB_TOKEN。本机自测：", file=sys.stderr)
+        print("  python -m server.pump.server --http --port 8899 --token dev", file=sys.stderr)
+        print("  $env:PUMP_KB_URL='http://127.0.0.1:8899/mcp'; "
+              "$env:PUMP_KB_TOKEN='dev'; python tests/test_http.py", file=sys.stderr)
+        return 2
+    print("health:", h)
 
     if TOKEN:
         code = expect_401()
@@ -80,6 +91,14 @@ async def main() -> int:
                         d = json.loads(txt)
                         print("lookup_table ->", d["value"], "|", d["cite"])
                         break
+
+                # 生产形态下图片必须能到本机：这是 get_figure 内联的意义
+                res = await s.call_tool("get_figure", {"fig_id": "图6-26"})
+                imgs = [b for b in res.content if getattr(b, "type", "") == "image"]
+                assert imgs, "HTTP 下 get_figure 应内联图片"
+                raw = base64.b64decode(imgs[0].data)
+                assert raw[:4] == b"\x89PNG"
+                print("get_figure -> PNG %d B | %s" % (len(raw), imgs[0].mime_type))
     print("通过")
     return 0
 

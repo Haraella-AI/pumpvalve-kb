@@ -40,16 +40,17 @@ from rank_bm25 import BM25Okapi  # noqa: E402
 
 from server.common import catalog, paths  # noqa: E402
 from server.common.search import Searcher  # noqa: E402
+from server.pump import server as S  # noqa: E402
 
 
 def _tok(text):
     return [t for t in jieba.cut(text) if t.strip()]
 
 
-def _make_book(root, slug, domains, applies_to, docs):
-    """docs: [(text, book_page), ...]"""
+def _make_book(root, slug, domains, applies_to, docs, figs=()):
+    """docs: [(text, book_page), ...]  figs: [(fig_id, book_page, caption), ...]"""
     bdir = root / "books" / slug
-    for sub in ("chunks", "sections"):
+    for sub in ("chunks", "sections", "pages", "figures"):
         (bdir / sub).mkdir(parents=True, exist_ok=True)
     (bdir / "book.yaml").write_text(
         f"slug: {slug}\ntitle: 测试书 {slug}\ndomains: {domains}\napplies_to: {applies_to}\n",
@@ -71,6 +72,16 @@ def _make_book(root, slug, domains, applies_to, docs):
     with open(bdir / "sections" / "sections.jsonl", "w", encoding="utf-8") as f:
         for s in secs:
             f.write(json.dumps(s, ensure_ascii=False) + "\n")
+    with open(bdir / "pages" / "pages.jsonl", "w", encoding="utf-8") as f:
+        for text, page in docs:
+            f.write(json.dumps({"book_page": page, "pdf_page": page + 12, "text": text},
+                               ensure_ascii=False) + "\n")
+    with open(bdir / "figures" / "figures.jsonl", "w", encoding="utf-8") as f:
+        for fig_id, page, caption in figs:
+            f.write(json.dumps({"fig_id": fig_id, "book_page": page, "pdf_page": page + 12,
+                                "caption": caption, "path": f"figures/{fig_id}.png",
+                                "width": 10, "height": 10, "bbox": [0, 0, 1, 1]},
+                               ensure_ascii=False) + "\n")
 
     idx = root / "data" / "index" / slug
     idx.mkdir(parents=True, exist_ok=True)
@@ -116,6 +127,78 @@ def test_cross_book():
             paths.BOOKS_DIR, paths.DATA_DIR = old_books, old_data
 
 
+def _text_of(res):
+    """get_figure 返回 [TextContent | Image]，read_page 返回 str——两种都取 JSON。"""
+    if isinstance(res, str):
+        return json.loads(res)
+    for block in res:
+        if getattr(block, "type", "") == "text":
+            return json.loads(block.text)
+    raise AssertionError("没有文本块")
+
+
+def test_server_multibook():
+    """加书之后：开场白自动更新，read_page / get_figure 不静默取错书。"""
+    with _Tmp() as td:
+        root = Path(td)
+        _make_book(root, "book-a", "[pump]", "[pump]",
+                   [("单级泵扬程与叶轮直径有关", 100), ("密封腔压力平衡", 200)],
+                   figs=[("图1-1", 100, "叶轮示意图")])
+        _make_book(root, "book-b", "[pump]", "[pump]",
+                   [("法兰垫片选型与介质压力温度有关", 300), ("螺栓预紧力按密封比压计算", 400)],
+                   figs=[("图9-9", 300, "重复图号"), ("图2-1", 400, "垫片结构")])
+        _make_book(root, "book-c", "[pump]", "[pump]",
+                   [("化工泵材料腐蚀裕量", 300), ("轴封冲洗方案", 600)],
+                   figs=[("图9-9", 300, "重复图号")])
+
+        old = (paths.BOOKS_DIR, paths.DATA_DIR, paths.DEFAULT_BOOK)
+        paths.BOOKS_DIR, paths.DATA_DIR = root / "books", root / "data"
+        paths.DEFAULT_BOOK = "book-a"
+        S._state.clear()
+        try:
+            # 1. 开场白按实际书目生成——加书不用改文案，也不用改客户端
+            ins = S._instructions()
+            assert "收录 3 本书" in ins, ins[:160]
+            for slug in ("book-a", "book-b", "book-c"):
+                assert f"测试书 {slug}" in ins, slug
+            assert [b["slug"] for b in S._library_summary()] == ["book-a", "book-b", "book-c"]
+
+            # 2. 默认书没有、另一本唯一有时，自动定位
+            d = _text_of(S.read_page(400))
+            assert d["book"] == "book-b" and "预紧力" in d["text"], d
+            assert d["title"] == "测试书 book-b"
+
+            # 3. 默认书有就直接用（不多此一举去别的书里找）
+            own = _text_of(S.read_page(200))
+            assert own["book"] == "book-a" and "密封腔" in own["text"]
+
+            # 4. 两本都有 → 不替你选，给出候选
+            amb = _text_of(S.read_page(300))
+            assert "请用 book 指定" in amb["error"], amb
+            assert {c["book"] for c in amb["candidates"]} == {"book-b", "book-c"}, amb
+
+            # 5. 指定了书就不再跨书兜底
+            miss = _text_of(S.read_page(400, book="book-a"))
+            assert miss["error"] == "未找到该页" and miss["book"] == "book-a", miss
+
+            # 6. 谁都没有 → 报出查过哪些书，别只说"没找到"
+            none = _text_of(S.read_page(999))
+            assert none["error"] == "未找到该页"
+            assert none["books_checked"] == ["book-a", "book-b", "book-c"], none
+
+            # 7. 插图同样：唯一命中自动定位，重复图号要人指定
+            fig = _text_of(S.get_figure("图2-1"))
+            assert fig["book"] == "book-b" and fig["caption"] == "垫片结构", fig
+            fig_amb = _text_of(S.get_figure("图9-9"))
+            assert {c["book"] for c in fig_amb["candidates"]} == {"book-b", "book-c"}, fig_amb
+            fig_own = _text_of(S.get_figure("图1-1"))
+            assert fig_own["book"] == "book-a", fig_own
+        finally:
+            paths.BOOKS_DIR, paths.DATA_DIR, paths.DEFAULT_BOOK = old
+            S._state.clear()
+
+
 if __name__ == "__main__":
     test_cross_book()
+    test_server_multibook()
     print("通过")
