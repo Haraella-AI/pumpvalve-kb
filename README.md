@@ -42,7 +42,12 @@ curl -s http://127.0.0.1:8848/healthz
 
 不用 Docker 就看 [deploy/README.md](deploy/README.md) 的 systemd 路径。两者都默认装**全装**（向量 + BM25），模型不打进镜像，首次检索前建议预热。
 
-**本机**：装 `plugin/` 的 bundle，填 `url` 与 token，不需要 Python。
+已经按"无 Docker + 只有 IP + 轻装"实际部署过一次，逐条命令与踩过的坑记在
+[服务器部署手册](docs/服务器部署.md)，照着走能直接复现（含 `default_sni` 这类只有 IP 部署才会遇到的坑）。
+
+**本机**：装 `plugin/` 的 bundle，不需要 Python。安装与配置步骤见
+[插件安装手册](docs/插件安装.md)；想让 Agent 自己装，把
+[插件安装提示词](docs/插件安装提示词.md) 整块发给它即可。
 
 **开发机**（改代码、跑测试、重建索引）才需要完整环境：
 
@@ -195,7 +200,7 @@ DSH 插件 bundle：`package.json`（清单与导出）、`cordis.patch.yml`（�
 
 ### `docs/`
 
-给人读的：架构决策（ADR）、原子块规范、核表作业规范、公式脚本化规范、检索评测报告、MCP 接入说明、部署手册。
+给人读的：架构决策（ADR）、原子块规范、核表作业规范、公式脚本化规范、检索评测报告、MCP 接入说明，以及两本操作手册——[服务器部署](docs/服务器部署.md)（无 Docker、只有 IP、轻装档的完整路径）与[插件安装](docs/插件安装.md)（含[可直接发给 Agent 的安装提示词](docs/插件安装提示词.md)）。
 
 ### `scripts/`
 
@@ -229,4 +234,8 @@ DSH 插件 bundle：`package.json`（清单与导出）、`cordis.patch.yml`（�
 - [x] 多书就绪：开场白与 `/healthz` 自报书目，`read_page` / `get_figure` 跨书唯一定位、歧义时返回 `candidates` 要求指定；插件文案不再列举具体书
 - [x] 全量体检：修掉绑 `127.0.0.1` 时反代请求被 421 拒的 Host 校验问题、`lookup_table` 传非数值键抛异常、`book` 参数未校验可穿出 `books/`、systemd 只写目录缺失导致启动失败
 - [x] `get_figure` 改为**内联图片**（PNG 随结果返回，中位 12 KB、最大 210 KB），本机不必访问服务器文件系统；`inline=false` 可只要元数据
-- [ ] 本机 20 个文件的改动尚未提交（DSH 工作区策略禁止写 `.git`，需在完全权限或本机终端执行）
+- [x] 真实部署一次：阿里云 2 核 1.7 GB / Ubuntu 26.04 / 无 Docker，轻装 BM25 + systemd + Caddy（IP 证书，`default_sni`），公网 443 端到端通了 7 个工具
+- [x] 修掉轻装档 `search_book` 直接报错的问题（`_load_model()` 不再把 ImportError 抛给 MCP 框架，降级 BM25 并留日志），补 `tests/test_search_light.py`
+- [x] 插件配置图形化：`index.js` 把服务器登记给 `ctx.mcpManager`，`client.js` 往 `plugins.row.config` 注册表单；令牌走 `ctx.remote.credentials`，配置里只有凭据名
+- [x] 两本操作手册 + 一份 Agent 提示词：[服务器部署](docs/服务器部署.md)、[插件安装](docs/插件安装.md)、[插件安装提示词](docs/插件安装提示词.md)
+- [ ] 本机改动尚未提交（DSH 工作区策略禁止写 `.git`，需在完全权限或本机终端执行）

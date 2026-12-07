@@ -2,6 +2,9 @@
 
 把服务器上的泵阀设计知识库接进 DSH。**本机不需要 Python，也不存语料**：插件只负责带 token 连远端。
 
+> 装一台新机器：步骤见 [插件安装手册](../docs/插件安装.md)；想让 Agent 自己装完并带你配置，
+> 把 [插件安装提示词](../docs/插件安装提示词.md) 整块发给它。
+
 - 服务器：`server/pump/server.py`（streamable-http + Bearer）
 - 语料：由服务器决定——`/healthz` 的 `books` 字段、`search_book` 的 `books` 字段都能看到
 - 计算：`list_formulas` 与 `list_tables` 报多少就有多少
