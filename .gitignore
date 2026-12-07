@@ -1,4 +1,4 @@
-# ---- 运行时与依赖 ----
+# ---- Python 运行时 ----
 .venv/
 venv/
 __pycache__/
@@ -9,7 +9,8 @@ __pycache__/
 .ruff_cache/
 node_modules/
 
-# ---- 模型与缓存（体积大，可重下）----
+# ---- 模型与建库缓存（体积大、可重下）----
+# 旧工作区沿用的目录名，保留以免日后误提交
 .hfhome/
 .mscache/
 .mineru/
@@ -21,21 +22,35 @@ node_modules/
 torchinductor_*/
 jieba.cache
 
-# ---- 构建产物 ----
+# ---- 构建产物：由 pipeline 重建，可 diff 的文本不在此列 ----
 data/index/
 data/release/
 data/work/
 *.npy
 *.pkl
+books/*/chunks/chunk_stats_v2.json
 
-# ---- 原始书稿：版权 + 体积 ----
+# ---- 原始书稿：版权 + 体积（sha256 记在 book.yaml）----
 books/*/source/
 
-# ---- 临时与本地配置 ----
-.tmp/
-*.log
+# ---- 本地配置与密钥 ----
 .env
 .env.*
 !.env.example
+
+# ---- 临时文件 ----
+.tmp/
+*.log
+*.bak
+*.swp
+*~
+
+# ---- 编辑器 / 系统 ----
+.idea/
+.vscode/
 .DS_Store
 Thumbs.db
+desktop.ini
+
+# 说明：books/*/tables/verify/ 的核表截图（约 16 MB）是刻意进库的——
+# 它们是 54 张系数表的审计凭证，audit_tables 靠它区分“核过”与“没核过”。

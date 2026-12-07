@@ -1,6 +1,6 @@
-# 泵知识库 MCP 连接
+# 泵知识库 MCP 连接（DSH 插件）
 
-把《现代泵理论与设计》知识库以 MCP 工具接入 DSH。检索 + 计算两类能力，共 7 个工具。
+把服务器上的泵知识库接入 DSH。**本机不需要 Python，也不存语料**——插件只负责带 token 连远端。
 
 ## 提供的工具
 
@@ -8,7 +8,7 @@
 
 | 工具 | 作用 |
 |---|---|
-| `mcp__pump__search_book` | 混合检索（向量 + BM25 + RRF），返回子块与父节 |
+| `mcp__pump__search_book` | 混合检索（向量 + BM25 + RRF），返回子块与父节，可按学科 `scope` 收窄 |
 | `mcp__pump__read_page` | 读取指定书页码的整页原文 |
 | `mcp__pump__get_figure` | 按图号查询插图（题注、页码、路径） |
 
@@ -24,29 +24,55 @@
 计算类工具的设计意图：**不让模型照着检索到的公式文本心算**。书上的印刷值本身可能印错
 （p692 的 pv 印成 4.68，实为 4.61），工具返回值才是准的。
 
-`list_formulas` 不一次返回 90 条：不填参数时给章节索引，填 `chapter` 或 `query` 才展开。
-
 ## 前置条件
 
-- 仓库根目录可导入 `server/`、`compute/`（`server/pump/server.py` 会自行把仓库根加入 `sys.path`）
-- 数据齐全：`books/modern-pump-design/{pages,sections,chunks,figures}/`、`compute/tables/tables.json`
-- 索引已构建：`data/index/` 下有 `bm25.pkl`；有 `embeddings.npy` 则走全装，否则自动退回 BM25
-- Python 环境已装 `mcp`、`numpy`、`jieba`；全装另需 `sentence-transformers`
+- 服务器已部署 `pump-kb`（见 `deploy/README.md`），且 `https://<域名>/healthz` 返回 ok
+- 手上有服务端配置的 `PUMP_KB_TOKEN`
 
 ## 配置
 
-`cordis.patch.yml` 以 stdio 方式启动 `server/pump/server.py`。
-当前 `command` 指向旧工作区的 `.venv`（依赖齐全），迁移到仓库自带环境后改成
-`<repo>/.venv/Scripts/python.exe` 即可。
+```yaml
+# plugin/cordis.patch.yml
+- insert:
+    - id: pump-kb-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: pump
+        transport: streamable-http
+        url: 'https://pump.example.com/mcp'
+        headers:
+          Authorization: 'Bearer ${credential:PUMP_KB_TOKEN}'
+```
 
-首次检索调用会加载 bge-m3 模型（实测 38.7 秒）；`toolCallTimeoutMs` 已放宽到 120 秒。
-计算类工具不加载模型，毫秒级返回。
+改三处：`url`、`serverName`（多套环境时区分）、凭据里的 token。
+`Bearer ` 前缀写在配置里，凭据值只填 token 本身。
+
+`failOnStartupError: false` 是刻意的：远端偶发不可达时，DSH 仍能启动，只是这组工具暂不可用。
 
 ## 验证
 
-安装后在 DSH 中提问："离心泵汽蚀余量怎么计算"，应看到一次 `mcp__pump__search_book` 调用，
-回答带 `[第X章 X.X，第P页]` 引用。
+```bash
+# 在服务器或任意能访问它的机器上
+python tests/test_http.py     # 需要 PUMP_KB_URL / PUMP_KB_TOKEN
+```
 
-再问："90 m³/h、扬程 50 m 的单级泵，配多大电机"，应看到
+在 DSH 里问"离心泵汽蚀余量怎么计算"，应看到一次 `mcp__pump__search_book` 调用，回答带
+`[第X章 X.X，第P页]` 引用。
+
+再问"90 m³/h、扬程 50 m 的单级泵，配多大电机"，应看到
 `list_formulas` → `calculate(shaft_power)` → `lookup_table(t8_9_k)` → `calculate(motor_power)`
 的调用序列，且每一步都带页码。
+
+## 本机开发模式（可选）
+
+改服务端代码时，可临时用 stdio 直连本仓库：
+
+```yaml
+transport: stdio
+command: '<repo>/.venv/Scripts/python.exe'
+args: ['<repo>/server/pump/server.py']
+cwd: '<repo>'
+```
+
+这条路径要求本机装了 Python 与 `requirements/light.txt`（`scripts/bootstrap.ps1`）。
+生产环境不要这么配——多台机器各自装一份环境和语料，正是版本漂移的来源。

@@ -8,10 +8,68 @@
 |---|---|---|---|
 | 建库 | `pipeline/` | GPU 工作站 | 加书、换解析器、重建索引 |
 | 知识资产 | `books/` `compute/` | 随仓库走 | 校订公式、核表、裁图 |
-| 在线服务 | `server/` `plugin/` | Linux ECS / 本机 | 加工具、改部署形态 |
+| 在线服务 | `server/` `deploy/` | 服务器（Linux） | 加工具、改部署 |
+| 客户端 | `plugin/` | 每台本机（DSH） | 换服务器地址、换 token |
 | 产物 | `data/` | 服务器本地 | 每次构建生成，不进版本库 |
 
 分层的理由是这三件事的**依赖体积差一个数量级**（pipeline 要 MinerU + torch，server 只要 numpy）、**生命周期不同**（加一本书只跑 pipeline，服务端一行不改）、**机器不同**（建库在家用 GPU 机器，服务在 ECS）。按“服务 vs 插件”两刀切会把 GPU 依赖塞进只读服务器。
+
+## 部署形态
+
+```
+本机 DSH ──HTTPS + Bearer──▶ 服务器：Caddy :443 → pump-kb :8848 ──▶ books/ compute/ data/index/
+```
+
+- **服务器**放全部语料、索引与计算资产，常驻一个只读 MCP 服务；
+- **本机**只装一个 DSH 插件，不装 Python、不存语料；
+- 改服务端代码重启容器即可，客户端不受影响。
+
+好处不只是省机器：语料与索引只有一份，不会出现“甲和乙都带页码、数字却不同”的版本漂移。
+
+## 快速开始
+
+**服务器**（Docker 最省事）：
+
+```bash
+cd deploy && cp .env.example .env     # 填 PUMP_KB_TOKEN
+docker compose up -d --build
+curl -s http://127.0.0.1:8848/healthz
+```
+
+不用 Docker 就看 [deploy/README.md](deploy/README.md) 的 systemd 路径。两者都只装轻装依赖。
+
+**本机**：装 `plugin/` 的 bundle，填 `url` 与 token，不需要 Python。
+
+**开发机**（改代码、跑测试、重建索引）才需要完整环境：
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1              # 轻装 ~80 MB
+powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1 -Tier full   # + 语义检索 ~3 GB
+
+# Linux / macOS
+bash scripts/bootstrap.sh          # light / full / pipeline / dev
+```
+
+装完自动自检；之后可随时单独跑：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\check_env.py            # 依赖 + 语料 + 索引 + 资产
+.\.venv\Scripts\python.exe -m server.pump.server --check   # 服务能不能起来
+```
+
+| 档位 | 内容 | 体积 | 够干什么 |
+|---|---|---|---|
+| `light` | mcp / numpy / jieba / rank_bm25 / pyyaml | ~80 MB | 全部 `calculate` / `lookup_table`，检索走 BM25 |
+| `full` | + torch(CPU) / sentence-transformers | ~3 GB | 加语义检索（召回 100%，排序更靠前） |
+| `pipeline` | + lxml / pypdf / Pillow | ~30 MB | 跑建库脚本（MinerU 另行安装） |
+| `dev` | full + pipeline | ~3 GB | 跑测试、重建索引、改公式与表 |
+
+没有 uv 就用 `python -m venv`；本机没有可用 Python 但有 uv 时，由 uv 下载托管的 CPython。
+数据不受档位影响：`data/index/` 与 `books/` 是仓库内容，装哪一档都能读。
+
+全装首次检索会加载 bge-m3（约 2.2 GB）。模型默认按 `index_meta.json` 的路径找，
+找不到就交给 Hugging Face 缓存；也可用 `PUMP_KB_MODEL=/path/to/model` 指到本地目录。
 
 ## 目录结构
 
@@ -153,6 +211,8 @@ DSH 插件 bundle：`package.json`、`cordis.patch.yml`、README。约 50 行，
 - [x] 代码迁入：`pump-kb/` → `server/` + `compute/`，路径收口到 `server/common/paths.py`
 - [x] 迁移后全量自检：54 表 256 条、94 公式 159 条、7 工具 stdio 端到端，全过
 - [x] 多书字段：`book.yaml` 的 `domains` / `applies_to` + `search_book(scope)` + 跨书 RRF
-- [ ] `pipeline/` 从旧工程 `samples/` 迁入（20+ 个脚本，需逐个去路径化）
+- [x] `pipeline/` 迁入：parse / struct / index / figures / tables / qa + `run.py`；重跑 pages、struct、tables、bm25 四段产出与旧工程逐字节一致
+- [x] `scripts/bootstrap.ps1` + `.sh`（light / full / pipeline / dev）+ 启动自检 `preflight`
+- [x] 服务端 HTTP 形态：streamable-http + Bearer + `/healthz`；`deploy/` 镜像、compose、Caddy、systemd
+- [x] 插件改为远端连接（本机不再需要 Python）
 - [ ] 首批提交（DSH 工作区策略禁止写 `.git`，需在完全权限或本机终端执行）
-- [ ] `scripts/bootstrap.ps1`（分 `--light` / `--full`）与仓库自带 `.venv`

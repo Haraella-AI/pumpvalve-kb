@@ -2,37 +2,33 @@
 
 | 项目 | 内容 |
 |---|---|
-| 接入方式 | DSH MCP 客户端（`@deepseek-ai/dsh-mcp-client`）+ 本地 stdio 服务 |
-| 服务端 | `server/pump/server.py`（Python，MCP SDK 2.x 的 `MCPServer`） |
-| 数据 | `books/modern-pump-design/`（语料）+ `compute/`（公式与表）+ `data/index/`（索引） |
+| 接入方式 | DSH MCP 客户端（`@deepseek-ai/dsh-mcp-client`）+ 远端 streamable-http |
+| 服务端 | `server/pump/server.py`（Python，MCP SDK 2.x 的 `MCPServer`），部署在服务器 |
+| 数据 | `books/modern-pump-design/`（语料）+ `compute/`（公式与表）+ `data/index/`（索引），随镜像 |
 | 工具命名空间 | `mcp__pump__*` |
-| 工具数 | 7（3 检索 + 4 计算），服务版本 1.6.0 |
-| 状态 | 7 个工具均已通过真实 stdio 传输验证 |
+| 工具数 | 7（3 检索 + 4 计算），服务版本 1.7.0 |
+| 状态 | 7 个工具已通过真实 streamable-http + Bearer 验证 |
 
 ---
 
 ## 一、架构
 
 ```
-DSH Agent
-   │  用户提问
-   ├─ mcp__pump__search_book   ─┐
-   ├─ mcp__pump__read_page     ─┤
-   ├─ mcp__pump__get_figure    ─┤
-   ├─ mcp__pump__list_formulas ─┼─▶ server/pump/server.py（子进程，stdio）
-   ├─ mcp__pump__calculate     ─┤        │
-   ├─ mcp__pump__list_tables   ─┤        ├─ server/common/search.py（向量 + BM25 + RRF）
-   └─ mcp__pump__lookup_table  ─┘        │     ├─ data/index/embeddings.npy
-                                          │     └─ data/index/bm25.pkl
-                                          ├─ books/.../sections/sections.jsonl（父节）
-                                          ├─ books/.../pages/pages.jsonl（整页）
-                                          ├─ books/.../figures/（题注 + 图）
-                                          ├─ compute/formulas/（94 个公式，按章分片）
-                                          └─ compute/tables/（54 张系数表）
+本机                                   服务器
+┌────────────┐   HTTPS + Bearer   ┌──────────────────────────────┐
+│ DSH Agent  │ ─────────────────▶ │ Caddy :443 → 127.0.0.1:8848  │
+│ mcp__pump__│                    │   server/pump/server.py      │
+└────────────┘                    │     ├─ search.py（向量+BM25）│
+                                  │     ├─ data/index/           │
+                                  │     ├─ books/.../            │
+                                  │     ├─ compute/formulas/     │
+                                  │     └─ compute/tables/       │
+                                  └──────────────────────────────┘
 ```
 
-DSH 以子进程方式启动 `server.py`，通过 stdio 通信，不需要额外端口或常驻服务。
-服务端只读，不建库；换一本书只需改 `server/common/paths.py` 的 `PUMP_KB_BOOK`。
+服务是常驻进程，TLS 由反代终结，鉴权在服务进程里做（`Authorization: Bearer`）。
+本机不装 Python、不存语料；改服务端代码只需重启容器，不必动客户端。
+服务端只读，不建库；加一本书在服务器上跑 `pipeline/`，客户端配置不用改。
 
 ## 二、七个工具
 
@@ -127,7 +123,7 @@ DSH 以子进程方式启动 `server.py`，通过 stdio 通信，不需要额外
       config:
         serverName: pump
         transport: stdio
-        command: 'D:\...\.venv\Scripts\python.exe'
+        command: 'D:\Documents\Workspace\pumpvalve-kb\.venv\Scripts\python.exe'
         args: ['D:\Documents\Workspace\pumpvalve-kb\server\pump\server.py']
         cwd: 'D:\Documents\Workspace\pumpvalve-kb'
         env: { PYTHONIOENCODING: utf-8, HF_HUB_OFFLINE: '1' }
@@ -141,22 +137,38 @@ DSH 以子进程方式启动 `server.py`，通过 stdio 通信，不需要额外
 
 ## 五、安装与验证
 
-1. 安装 bundle：`@local/pump-kb-mcp-connection`；
-2. **改了服务端代码必须重启 DSH**——MCP 子进程在启动时装载，旧进程不会热更新；
-3. 快速自检（不加载模型，秒级）：
+**服务器侧**
+
+1. `cd deploy && cp .env.example .env`，把 `PUMP_KB_TOKEN` 换成随机值；
+2. `docker compose up -d --build`（或 systemd：见 `deploy/README.md`）；
+3. `curl https://<域名>/healthz` → `{"status": "ok", "version": "1.7.0"}`。
+
+**客户端侧（每台本机）**
+
+4. 安装 bundle，填 `url` 与凭据（配置见第四节）；
+5. 自测：
+
+   ```powershell
+   $env:PUMP_KB_URL='https://pump.example.com/mcp'
+   $env:PUMP_KB_TOKEN='<token>'
+   python tests/test_http.py
+   ```
+
+服务端自己的自检（不加载模型，秒级）：
 
    ```powershell
    python tests/test_compute.py        # 54 表 256 条 + 94 公式 159 条 + 轻装检索
    python tests/test_catalog.py        # book.yaml 契约与 scope 筛选
    python tests/test_multibook.py      # 两本假书：跨书 RRF 与分书索引
+   python tests/test_preflight.py      # 启动自检本身
    python tests/test_tools.py          # 7 个工具、契约与回归（会加载模型）
    ```
 
-4. 实测检索：问"离心泵汽蚀余量怎么计算"，返回 3 条证据，落在第 5 章：
+6. 实测检索：问"离心泵汽蚀余量怎么计算"，返回 3 条证据，落在第 5 章：
    - `5.5 装置汽蚀余量的计算方法` p93
    - `5.5 装置汽蚀余量的计算方法`（续表）p93
    - `5.6 汽蚀试验和临界汽蚀余量` p95
-5. 实测计算（真实 stdio 传输，server 1.5.0）：
+7. 实测计算（真实 streamable-http，server 1.7.0）：
    - `list_formulas()` → 章节索引，15 章 94 个公式
    - `list_formulas("轴径")` → `shaft_min_diameter` 等（中文逐字兜底生效）
    - `list_formulas("扬程 计算")` → 6 条，泛词"计算"被滤掉，没有抢走选择权
@@ -167,46 +179,53 @@ DSH 以子进程方式启动 `server.py`，通过 stdio 通信，不需要额外
    - `lookup_table("t8_14_kl2_multistage", 190)` → 1.038 + 勘误 warning
    - 缺参、超范围查表均被拒并给出可用参数/范围
 
-## 六、给多人使用的切换方式
+## 六、本地开发（stdio）
 
-当前是 stdio（每人本地起子进程，知识库也需在本地）。
-
-若要多人共用一套知识库，改为 HTTP：
-
-```powershell
-python server/pump/server.py --http --port 8848
-```
+生产是 HTTP，但改服务端代码时不必每次重建镜像：本机跑 `python -m server.pump.server`
+以 stdio 直连，DSH 插件临时改成：
 
 ```yaml
-config:
-  serverName: pump
-  transport: streamable-http
-  url: 'http://<ECS 内网IP>:8848/mcp'
-  headers: { Authorization: '${credential:PUMP_KB_TOKEN}' }
-  expandTemplates: true
+transport: stdio
+command: '<repo>/.venv/Scripts/python.exe'
+args: ['<repo>/server/pump/server.py']
+cwd: '<repo>'
 ```
 
-HTTP 传输已验证可用。
+这条路径要求本机有 Python 与 `requirements/light.txt`。**不要**把它当生产形态：
+每台机器各存一份语料和索引，就会出现"甲和乙都带页码，数字却不同"的版本漂移。
+
+HTTP 模式的服务端参数：
+
+```bash
+python -m server.pump.server --http --host 0.0.0.0 --port 8848 --token <token>
+```
+
+- `--host 0.0.0.0` 且没设 token 时，启动会打印警告（任何人都能调用）；
+- `/healthz` 不需要鉴权，供容器与反代探活；
+- `PUMP_KB_TOKEN` 环境变量等价于 `--token`；
+- 服务是无状态 + JSON 响应，可多副本，不依赖 SSE 长连接。
 
 ## 七、运维注意
 
 | 事项 | 说明 |
 |---|---|
-| 首次调用慢 | 模型加载实测 38.7 秒；可用 `--http` 常驻避免冷启动 |
+| 首次检索慢 | 模型加载实测 38.7 秒；服务常驻，只有容器启动后第一次检索慢 |
 | 内存占用 | 全装常驻约 2.1 GB；轻装（BM25）约 147 MB |
-| 索引更新 | 重新切块后重跑 `pipeline/index/`，服务进程重启生效 |
-| 日志 | stdio 模式下 stdout 被协议占用，调试信息请写 stderr |
+| 索引更新 | 重跑 `pipeline/index` 后 `docker compose up -d --build` |
+| 日志 | `docker logs -f pump-kb`；systemd 用 `journalctl -u pump-kb -f` |
 | 权限 | 七个工具均为只读，建议在 DSH 权限设置中设为免审批 |
 
 ## 八、产物
 
 | 文件 | 说明 |
 |---|---|
-| `server/pump/server.py` | MCP 服务（7 工具 + 使用规则） |
+| `server/pump/server.py` | MCP 服务（7 工具 + 使用规则 + HTTP/Bearer） |
 | `server/common/catalog.py` | 书目登记：读 book.yaml，按 domains / applies_to 挑书 |
 | `server/common/search.py` | 检索内核（全装 / 轻装两档，可跨书 RRF） |
+| `server/common/preflight.py` | 启动自检：缺依赖/语料就报人话 |
 | `server/common/paths.py` | 路径唯一出口 |
 | `compute/formulas/` | 94 个公式（`parts/` 按章分片） |
 | `compute/tables/` | 54 张系数表 + 查询引擎 |
-| `plugin/` | DSH 接入 bundle（package.json / cordis.patch.yml / README） |
-| `tests/` | 快速自检、进程内工具测试、真实 stdio 测试 |
+| `deploy/` | 服务器部署：镜像、compose、Caddy、systemd |
+| `plugin/` | DSH 接入 bundle（远端 streamable-http） |
+| `tests/` | 快速自检、进程内工具测试、stdio 与 HTTP 传输测试 |

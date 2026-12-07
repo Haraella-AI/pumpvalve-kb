@@ -58,18 +58,25 @@ def index_dir(book: str | None = None) -> Path:
 
 
 def model_path() -> str | None:
-    """向量模型位置：环境变量优先，其次 index_meta.json，最后交给 HF 缓存。"""
+    """向量模型位置：环境变量优先，其次 index_meta.json，最后交给 HF 缓存。
+
+    存的是绝对路径时先确认它还在——换机器后旧路径会失效，
+    与其让 SentenceTransformer 抛错再退回 BM25，不如直接返回 None 走 HF 模型名。
+    """
     env = os.environ.get("PUMP_KB_MODEL")
     if env:
         return env
+
     import json
 
     meta = index_dir() / "index_meta.json"
     if meta.exists():
         try:
-            return json.loads(meta.read_text(encoding="utf-8")).get("model")
+            p = json.loads(meta.read_text(encoding="utf-8")).get("model")
         except (OSError, ValueError):
             return None
+        if p and (not os.path.isabs(p) or os.path.exists(p)):
+            return p
     return None
 
 

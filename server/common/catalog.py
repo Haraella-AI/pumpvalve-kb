@@ -30,6 +30,10 @@ class Book:
     applies_to: tuple[str, ...]
     path: Path                    # book.yaml 所在目录
     authors: tuple[str, ...] = ()
+    book_id: str = ""             # 写进 chunk_id 的稳定标识（改了就断引用）
+    page_offset: int = 0          # 印刷页码 = PDF 页序 + offset
+    source_file: str = ""         # books/<slug>/source/ 下的原文件名
+    pages: int = 0                # 全书页数
 
     def accepts(self, applies_to: str | None) -> bool:
         return applies_to is None or applies_to in self.applies_to
@@ -78,6 +82,10 @@ def load_book(book_dir: Path) -> Book:
         applies_to=normalize(meta["applies_to"]),
         path=book_dir,
         authors=tuple(str(a) for a in authors),
+        book_id=str(meta.get("book_id") or meta["slug"]).strip(),
+        page_offset=int(meta.get("page_offset") or 0),
+        source_file=str(((meta.get("source") or {}).get("file")) or ""),
+        pages=int(meta.get("pages") or 0),
     )
     if b.path.name != b.slug:
         raise ValueError(f"{meta_file}: slug={b.slug!r} 与目录名 {b.path.name!r} 不一致")

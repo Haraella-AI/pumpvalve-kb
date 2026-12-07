@@ -1,0 +1,29 @@
+# 不装 Docker 时用 systemd 跑。假定仓库在 /opt/pumpvalve-kb，虚拟环境已建好。
+#
+#   sudo cp deploy/pump-kb.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now pump-kb
+#   journalctl -u pump-kb -f
+[Unit]
+Description=pumpvalve-kb MCP server (streamable-http)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pumpkb
+Group=pumpkb
+WorkingDirectory=/opt/pumpvalve-kb
+EnvironmentFile=/etc/pumpvalve-kb.env
+ExecStart=/opt/pumpvalve-kb/.venv/bin/python -m server.pump.server --http --host 127.0.0.1 --port 8848
+Restart=always
+RestartSec=3
+
+# 服务只读，不需要写权限
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/pumpvalve-kb/data/work
+
+[Install]
+WantedBy=multi-user.target

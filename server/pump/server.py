@@ -18,6 +18,7 @@ import inspect
 import json
 import os
 import re
+import secrets
 import sys
 
 # 允许 `python server/pump/server.py` 与 `python -m server.pump.server` 两种跑法
@@ -68,7 +69,9 @@ INSTRUCTIONS = """本服务提供《现代泵理论与设计》（关醒凡编�
 强度与临界转速、轴封、材料、典型结构。
 """
 
-server = MCPServer(name="pump-kb", instructions=INSTRUCTIONS, version="1.6.0")
+VERSION = "1.7.0"
+
+server = MCPServer(name="pump-kb", instructions=INSTRUCTIONS, version=VERSION)
 
 _state = {}
 
@@ -503,17 +506,92 @@ def _coerce_key(tab, key):
     return key
 
 
+def _arg(name: str, default):
+    if name in sys.argv:
+        i = sys.argv.index(name)
+        if i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    return default
+
+
+class _Guard:
+    """给 MCP 的 ASGI 应用套一层：Bearer 鉴权 + /healthz。
+
+    纯 ASGI，不依赖额外框架（starlette 随 mcp 一起装）。
+    鉴权只护 /mcp；/healthz 保持开放，给容器和反代做探活。
+    """
+
+    def __init__(self, app, token: str, mcp_path: str = "/mcp"):
+        self.app = app
+        self.token = token
+        self.mcp_path = mcp_path
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        path = scope.get("path", "")
+        if path == "/healthz":
+            from starlette.responses import JSONResponse  # noqa: PLC0415
+
+            return await JSONResponse({"status": "ok", "server": "pump-kb",
+                                       "version": VERSION})(scope, receive, send)
+
+        if self.token and path.startswith(self.mcp_path):
+            header = ""
+            for k, v in scope.get("headers", []):
+                if k.lower() == b"authorization":
+                    header = v.decode("latin-1")
+                    break
+            parts = header.split(None, 1)
+            if not (len(parts) == 2 and parts[0].lower() == "bearer"
+                    and secrets.compare_digest(parts[1], self.token)):
+                from starlette.responses import JSONResponse  # noqa: PLC0415
+
+                return await JSONResponse({"error": "unauthorized"},
+                                          status_code=401)(scope, receive, send)
+
+        return await self.app(scope, receive, send)
+
+
 def main():
-    if "--http" in sys.argv:
-        port, host = 8848, "0.0.0.0"
-        for i, a in enumerate(sys.argv):
-            if a == "--port" and i + 1 < len(sys.argv):
-                port = int(sys.argv[i + 1])
-            if a == "--host" and i + 1 < len(sys.argv):
-                host = sys.argv[i + 1]
-        server.run(transport="streamable-http", host=host, port=port)
-    else:
+    from server.common import preflight  # noqa: PLC0415
+
+    items = preflight.check()
+    if "--check" in sys.argv:
+        print(preflight.render(items))
+        sys.exit(1 if preflight.fatal(items) else 0)
+    if preflight.fatal(items):
+        print(preflight.render(items), file=sys.stderr)
+        print("\n环境不完整：按上面 -> 的提示补齐后重试（依赖见 scripts/bootstrap.ps1）。",
+              file=sys.stderr)
+        sys.exit(2)
+
+    if "--http" not in sys.argv:
         server.run(transport="stdio")
+        return
+
+    import uvicorn  # noqa: PLC0415
+
+    host = _arg("--host", "0.0.0.0")
+    port = int(_arg("--port", "8848"))
+    token = _arg("--token", os.environ.get("PUMP_KB_TOKEN", "")) or ""
+
+    # 无状态 + JSON 响应：每个请求独立，便于多副本与反代，也不依赖 SSE 长连接
+    app = server.streamable_http_app(
+        streamable_http_path="/mcp",
+        json_response=True,
+        stateless_http=True,
+        host=host,
+    )
+    app = _Guard(app, token)
+
+    if not token and host not in ("127.0.0.1", "localhost", "::1"):
+        print("[pump-kb] 警告：未设置 PUMP_KB_TOKEN 却对外监听，任何人都能调用。"
+              "生产环境请设 token，或只绑 127.0.0.1 交给反代。", file=sys.stderr)
+    print(f"[pump-kb] {VERSION}  http://{host}:{port}/mcp  "
+          f"auth={'bearer' if token else 'none'}  health=/healthz", file=sys.stderr)
+    uvicorn.run(app, host=host, port=port, log_level="info")
 
 
 if __name__ == "__main__":

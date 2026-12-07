@@ -12,6 +12,10 @@ isbn: null
 domains: [pump, mechanical]      # 水力/汽蚀/选型 + 强度/临界转速/轴封/材料
 applies_to: [pump]               # 只给泵服务用；阀服务需要时再显式加
 
+# 建库参数（pipeline 用）
+book_id: pump-guan-2011          # 写进 chunk_id，改了会断掉所有引用
+page_offset: 12                  # 印刷页码 = PDF 页序 + 12
+
 # 原件（books/modern-pump-design/source/ 不进 git）
 source:
   file: 现代泵理论与设计（关醒凡）.pdf

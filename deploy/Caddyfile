@@ -1,0 +1,28 @@
+# 对外域名与鉴权。Caddy 自动申请证书；Authorization 头原样透传给服务。
+#
+#   PUMP_KB_DOMAIN=pump.example.com caddy run --config Caddyfile
+
+{$PUMP_KB_DOMAIN} {
+	encode gzip
+
+	# 探活
+	handle /healthz {
+		reverse_proxy 127.0.0.1:8848
+	}
+
+	# MCP：Caddy 不改 Authorization，由服务自身校验 Bearer
+	handle /mcp* {
+		reverse_proxy 127.0.0.1:8848 {
+			header_up Host {host}
+		}
+	}
+
+	handle {
+		respond "pump-kb" 404
+	}
+
+	log {
+		output file /var/log/caddy/pump-kb.log
+		format json
+	}
+}

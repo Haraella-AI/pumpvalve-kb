@@ -1,0 +1,6 @@
+# 全装：+ bge-m3 语义检索（向量 + BM25 混合）。
+# 约 3 GB：torch(CPU) 484 MB、transformers/scipy 等 300 MB、模型 2.1 GB（首次运行下载）。
+-r light.txt
+
+torch==2.15.0
+sentence-transformers==6.3.0

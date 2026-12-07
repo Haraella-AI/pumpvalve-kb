@@ -19,6 +19,22 @@ from pathlib import Path
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
+TMP = Path(REPO) / "data" / "work" / "_test"
+TMP.mkdir(parents=True, exist_ok=True)
+
+
+class _Tmp:
+    """不清理的临时目录：受限环境下 TemporaryDirectory 的删除会抛 WinError 5。"""
+
+    def __enter__(self):
+        import uuid
+        d = TMP / uuid.uuid4().hex[:8]
+        d.mkdir(parents=True)
+        return str(d)
+
+    def __exit__(self, *exc):
+        return False
+
 import jieba  # noqa: E402
 from rank_bm25 import BM25Okapi  # noqa: E402
 
@@ -64,7 +80,7 @@ def _make_book(root, slug, domains, applies_to, docs):
 
 
 def test_cross_book():
-    with tempfile.TemporaryDirectory() as td:
+    with _Tmp() as td:
         root = Path(td)
         _make_book(root, "book-a", "[pump]", "[pump]", [
             ("叶轮出口宽度按比转速确定，叶轮出口宽度越大流量越大", 100),

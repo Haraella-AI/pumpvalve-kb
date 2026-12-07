@@ -1,0 +1,28 @@
+# 服务器侧：知识库 MCP 服务（streamable-http + Bearer）
+#
+#   cp .env.example .env && 改掉 PUMP_KB_TOKEN
+#   docker compose up -d --build
+#
+# 端口只绑 127.0.0.1：对外由 Caddy/Nginx 终结 TLS，不要把 8848 直接暴露到公网。
+services:
+  pump-kb:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: pumpvalve-kb:1.7.0
+    container_name: pump-kb
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:8848:8848"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8848/healthz',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

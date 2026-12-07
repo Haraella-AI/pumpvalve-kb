@@ -1,0 +1,7 @@
+# 轻装：检索（BM25）+ 计算 + MCP 服务。约 60–90 MB。
+# 足以支撑全部 calculate / lookup_table / search_book（词法检索）。
+mcp==2.3.0
+numpy==2.5.4
+jieba==0.42.1
+rank_bm25==0.2.2
+pyyaml==6.0.4

@@ -3,15 +3,13 @@
       name: '@deepseek-ai/dsh-mcp-client'
       config:
         serverName: pump
-        transport: stdio
-        # TODO(bootstrap): 迁到仓库自带 .venv 后改成 <repo>/.venv/Scripts/python.exe
-        command: 'D:\Documents\deepseek-harness\default-workspace\.venv\Scripts\python.exe'
-        args:
-          - 'D:\Documents\Workspace\pumpvalve-kb\server\pump\server.py'
-        cwd: 'D:\Documents\Workspace\pumpvalve-kb'
-        env:
-          PYTHONIOENCODING: utf-8
-          HF_HUB_OFFLINE: '1'
-        startupTimeoutMs: 60000
+        transport: streamable-http
+        # 换服务器只改这一行；token 存在 DSH 凭据里，值只填 token 本身
+        url: 'https://pump.example.com/mcp'
+        headers:
+          Authorization: 'Bearer ${credential:PUMP_KB_TOKEN}'
+        expandTemplates: true
+        startupTimeoutMs: 30000
         toolCallTimeoutMs: 120000
-        failOnStartupError: true
+        # 远端服务偶发不可达时，不应该把 DSH 启动一起拖垮
+        failOnStartupError: false
