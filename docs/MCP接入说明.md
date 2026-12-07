@@ -169,7 +169,7 @@
    ```powershell
    $env:PUMP_KB_URL='https://<你的服务器>/mcp'
    $env:PUMP_KB_TOKEN='<token>'
-   $env:SSL_CERT_FILE='deploy\certs\pump-kb-ca.crt'   # 纯 IP 部署：信任 Caddy 内部 CA
+   $env:SSL_CERT_FILE="$env:USERPROFILE\.dsh\pki\pump-kb-ca.crt"   # 纯 IP 部署：信任 Caddy 内部 CA
    python tests/test_http.py
    ```
 

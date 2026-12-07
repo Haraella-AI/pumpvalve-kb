@@ -59,7 +59,7 @@
 
   ```powershell
   [Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS',
-      'D:\Documents\Workspace\pumpvalve-kb\deploy\certs\pump-kb-ca.crt', 'User')
+      "$env:USERPROFILE\.dsh\pki\pump-kb-ca.crt", 'User')
   ```
 
   设完要**重启 DSH**（Node 只在进程启动时读这个变量）。有备案域名、走公网证书时不需要这一步。
@@ -141,7 +141,7 @@
 ```bash
 # 在服务器或任意能访问它的机器上
 PUMP_KB_URL=https://<你的服务器>/mcp PUMP_KB_TOKEN=<token> \
-  SSL_CERT_FILE=deploy/certs/pump-kb-ca.crt python tests/test_http.py
+  SSL_CERT_FILE=$HOME/.dsh/pki/pump-kb-ca.crt python tests/test_http.py
 ```
 
 在 DSH 里问"离心泵汽蚀余量怎么计算"，应看到一次 `mcp__pump__search_book` 调用，回答带

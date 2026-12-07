@@ -33,7 +33,7 @@
 | 机器 | 阿里云 2 核 / 1.7 GB / Ubuntu 26.04 / Python 3.14 |
 | 档位 | **轻装（BM25）**——全装要常驻 bge-m3 约 2.1 GB，这台内存不够，会被 OOM kill |
 | 进程 | systemd `pump-kb.service`，`127.0.0.1:8848`；Caddy 2.6.2 反代 443 |
-| 证书 | Caddy 内部 CA 签的 IP 证书，见 `Caddyfile.ip`；客户端信任 `certs/pump-kb-ca.crt` |
+| 证书 | Caddy 内部 CA 签的 IP 证书，见 `Caddyfile.ip`；客户端信任从服务器导出的根证书（见下） |
 | token | `/etc/pumpvalve-kb.env`（600，root） |
 | 数据 | `data/index/` 随仓库上传，未在服务器重建；`kb_version=1.8.0+d-61e35c751a` |
 
@@ -112,13 +112,13 @@ IP 证书。客户端必须信任该 CA，否则握手报 `UNABLE_TO_GET_ISSUER_
 ```bash
 sudo cp deploy/Caddyfile.ip /etc/caddy/Caddyfile
 sudo systemctl reload caddy
-sudo cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt   # 就是 deploy/certs/pump-kb-ca.crt
+sudo cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt   # 输出另存到客户端（仓库不含证书）
 ```
 
 ```powershell
 # 本机：让 Node（DSH）信任它，然后重启 DSH
 [Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS',
-    'D:\Documents\Workspace\pumpvalve-kb\deploy\certs\pump-kb-ca.crt', 'User')
+    "$env:USERPROFILE\.dsh\pki\pump-kb-ca.crt", 'User')
 ```
 
 Caddyfile 里那句 `default_sni` 不是可选项：客户端用 IP 连不会发 SNI，Caddy 会拿网卡地址
@@ -154,7 +154,7 @@ Caddyfile 里那句 `default_sni` 不是可选项：客户端用 IP 连不会发
 
 ```bash
 PUMP_KB_URL=https://<服务器 IP>/mcp PUMP_KB_TOKEN=<token> \
-  SSL_CERT_FILE=deploy/certs/pump-kb-ca.crt python tests/test_http.py
+  SSL_CERT_FILE=$HOME/.dsh/pki/pump-kb-ca.crt python tests/test_http.py
 ```
 
 会先探 `/healthz`，再校验“无 token 必须 401”，最后跑 `calculate` 与 `lookup_table`。

@@ -38,6 +38,9 @@ books/*/source/
 .env
 .env.*
 !.env.example
+# 部署专用的 CA 根证书：从服务器上 cat 出来放本机，不进版本库
+# 推荐放在仓库外（如 ~/.dsh/pki/pump-kb-ca.crt），这里兜一层是防误提交
+deploy/certs/
 
 # ---- 临时文件 ----
 .tmp/
