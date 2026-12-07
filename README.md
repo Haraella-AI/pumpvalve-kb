@@ -75,7 +75,8 @@ bash scripts/bootstrap.sh          # light / full / pipeline / dev
 | `dev` | full + pipeline | ~3 GB | 跑测试、重建索引、改公式与表 |
 
 没有 uv 就用 `python -m venv`；本机没有可用 Python 但有 uv 时，由 uv 下载托管的 CPython。
-数据不受档位影响：`data/index/` 与 `books/` 是仓库内容，装哪一档都能读。
+`books/` 是仓库内容；`data/index/` 不是——它是构建产物（`.gitignore` 里），clone 下来没有，
+`bootstrap.sh` 会顺手建一次 BM25 索引。装哪一档都能读同一份 `books/`。
 
 全装首次检索会加载 bge-m3（约 2.2 GB）。模型查找顺序：`PUMP_KB_MODEL` 环境变量 →
 `data/models/<name>/` 本地缓存 → HuggingFace 下载到 `HF_HOME`。

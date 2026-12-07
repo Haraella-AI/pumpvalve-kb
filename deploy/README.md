@@ -33,9 +33,9 @@
 | 机器 | 阿里云 2 核 / 1.7 GB / Ubuntu 26.04 / Python 3.14 |
 | 档位 | **轻装（BM25）**——全装要常驻 bge-m3 约 2.1 GB，这台内存不够，会被 OOM kill |
 | 进程 | systemd `pump-kb.service`，`127.0.0.1:8848`；Caddy 2.6.2 反代 443 |
-| 证书 | Caddy 内部 CA 签的 IP 证书，见 `Caddyfile.ip`；客户端信任从服务器导出的根证书（见下） |
+| 证书 | Caddy 内部 CA 签的 IP 证书，见 `Caddyfile.ip`；根证书在 `/ca.crt` 上发布，客户端自助取回并核对指纹（见下） |
 | token | `/etc/pumpvalve-kb.env`（600，root） |
-| 数据 | `data/index/` 随仓库上传，未在服务器重建；`kb_version=1.8.0+d-61e35c751a` |
+| 数据 | `data/index/` 是构建产物（`.gitignore` 里），这台是从本机 tar 上去的，没在服务器重建；`kb_version=1.8.0+d-61e35c751a`（CRLF 工作区算出的值，clone 出来是 `d-8d54bdb365`） |
 
 ## 方式 A：Docker（推荐）
 
@@ -49,6 +49,10 @@ curl -s http://127.0.0.1:8848/healthz
 ```
 
 端口刻意只绑 `127.0.0.1`，公网访问一律走反向代理。
+
+> **镜像靠 `COPY data/index` 把索引带进去，构建上下文里必须有这个目录。** 从 git clone 出来的
+> 仓库没有它（构建产物，`.gitignore` 里），不先建一次的话 `docker build` 会直接失败：
+> `python -m pipeline.run --stages index --bm25-only`。
 
 ### 预热模型（可选，推荐）
 
@@ -77,8 +81,10 @@ docker compose build --build-arg TIER=light
 
 ```bash
 cd /opt/pumpvalve-kb
-bash scripts/bootstrap.sh full           # 与镜像同档；模型缓存在 ~/.cache/huggingface
+bash scripts/bootstrap.sh full           # 与镜像同档；索引缺失时会自动建 BM25 索引
+                                         # 内存 < 4 GB 的机器换成 light（本仓库这台就是）
 sudo useradd -r -s /usr/sbin/nologin pumpkb
+mkdir -p data/work                       # 先建目录再 chown，否则目录归 root
 sudo chown -R pumpkb:pumpkb /opt/pumpvalve-kb
 echo "PUMP_KB_TOKEN=$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')" | sudo tee /etc/pumpvalve-kb.env
 echo "HF_HOME=/opt/pumpvalve-kb/data/work/hf" | sudo tee -a /etc/pumpvalve-kb.env
@@ -111,8 +117,22 @@ IP 证书。客户端必须信任该 CA，否则握手报 `UNABLE_TO_GET_ISSUER_
 
 ```bash
 sudo cp deploy/Caddyfile.ip /etc/caddy/Caddyfile
+sudo sed -i '/^#/!s/203.0.113.10/<服务器 IP>/g' /etc/caddy/Caddyfile   # 只改配置行，注释里的示例值留着
+sudo mkdir -p /srv/pump-kb
+sudo cp /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt /srv/pump-kb/ca.crt
+sudo chmod 644 /srv/pump-kb/ca.crt
 sudo systemctl reload caddy
-sudo cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt   # 输出另存到客户端（仓库不含证书）
+sha256sum /srv/pump-kb/ca.crt        # 这句要公布出去
+```
+
+`Caddyfile.ip` 里带了 `/ca.crt`，把根证书发布在同一个站点上，**装插件的人就不需要 SSH**。
+`sha256sum` 的这行指纹要发给每个安装者，他们取回证书后比对（这是引导阶段唯一的信任依据，
+因为第一次取证书时客户端还没法校验证书本身）。
+
+```bash
+# 客户端：curl -k 取回 → 比指纹 → 设 NODE_EXTRA_CA_CERTS，然后重启 DSH
+curl -k https://<服务器 IP>/ca.crt -o ~/.dsh/pki/pump-kb-ca.crt
+sha256sum ~/.dsh/pki/pump-kb-ca.crt
 ```
 
 ```powershell

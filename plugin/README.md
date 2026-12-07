@@ -52,17 +52,23 @@
 
 ## 前置条件
 
+- 本机有一个 `plugin/` 目录可装。仓库里就有；只有仓库地址时用稀疏签出只拉这一块：
+  `git clone --depth 1 --filter=blob:none --sparse <仓库地址> pump-kb && cd pump-kb && git sparse-checkout set plugin`
+  （装完别删——DSH 用 `link:` 引用它）
 - 服务器已部署 `pump-kb`（见仓库 `deploy/`），且 `https://<地址>/healthz` 返回 ok
 - DSH 凭据里有一条 `PUMP_KB_TOKEN`，值与服务端一致
 - 纯 IP 部署用的是 Caddy 内部 CA 签的 IP 证书，本机必须信任这个 CA，否则连接会报
-  `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`：
+  `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`。证书不用登录服务器取，服务器在 `/ca.crt` 上发布：
 
   ```powershell
+  curl.exe -k https://<地址>/ca.crt -o "$env:USERPROFILE\.dsh\pki\pump-kb-ca.crt"
+  Get-FileHash "$env:USERPROFILE\.dsh\pki\pump-kb-ca.crt" -Algorithm SHA256   # 和部署者给的值比对
   [Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS',
       "$env:USERPROFILE\.dsh\pki\pump-kb-ca.crt", 'User')
   ```
 
-  设完要**重启 DSH**（Node 只在进程启动时读这个变量）。有备案域名、走公网证书时不需要这一步。
+  `-k` 关掉了这一次的校验，所以**指纹必须核对**，对不上就不能用。设完要**重启 DSH**
+  （Node 只在进程启动时读这个变量）。有备案域名、走公网证书时不需要这一步。
 
 ### token 放哪
 

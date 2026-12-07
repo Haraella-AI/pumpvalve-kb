@@ -15,7 +15,8 @@
 #    断连（客户端只看到 UNEXPECTED_EOF）。
 #
 # 2. 证书是 Caddy 内部 CA 签的，不是公网信任链。
-#    客户端要显式信任 deploy/certs/pump-kb-ca.crt（NODE_EXTRA_CA_CERTS），
+#    客户端要显式信任这张根证书（NODE_EXTRA_CA_CERTS），仓库里不放它；
+#    本模板在 /ca.crt 上把它发布出来，客户端用 curl -k 取回 + 核对指纹即可，不需要 SSH。
 #    或者买域名 + 备案后换回 deploy/Caddyfile（真证书，零客户端配置）。
 {
 	default_sni 203.0.113.10
@@ -27,6 +28,17 @@ https://203.0.113.10 {
 
 	handle /healthz {
 		reverse_proxy 127.0.0.1:8848
+	}
+
+	# CA 下载口：给没有 SSH 的客户端留一条自助取证书的路。
+	# 证书是公开数据；难处在引导——客户端第一次取它时还没法验证 TLS，
+	# 所以只能 -k/-SkipCertificateCheck 取回，再拿 sha256sum 的指纹和部署者公布的值比对。
+	# 80 端口多数云主机不开（本仓库这台只开了 22/443），没法用明文 HTTP 绕开这个引导问题。
+	# 前提：把根证书放到这个目录（见 docs/服务器部署.md 第 6 节）：
+	#   sudo cp /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt /srv/pump-kb/ca.crt
+	handle /ca.crt {
+		root * /srv/pump-kb
+		file_server
 	}
 
 	# MCP：Caddy 不动 Authorization，Bearer 由服务自身校验

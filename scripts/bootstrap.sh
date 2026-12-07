@@ -75,6 +75,17 @@ cat > "$VENV/bootstrap.json" <<JSON
 }
 JSON
 
+# ---- 索引：data/index 是构建产物，不进版本库；clone 下来的仓库里没有它 ----
+# 不建的话服务能起来，但第一次检索就抛“缺索引”。BM25 用 CPU、约 4 秒，轻装也必须建。
+if ! ls "$ROOT"/data/index/*/bm25.pkl >/dev/null 2>&1 \
+   && ls "$ROOT"/books/*/chunks/chunks.jsonl >/dev/null 2>&1; then
+  echo "未找到索引，先建词法索引（BM25，约 4 秒）…"
+  ( cd "$ROOT" && "$VPY" -m pipeline.run --stages index --bm25-only ) || fail "建索引失败"
+  case "$TIER" in
+    full|dev) echo "提示：全装还要建向量索引：$VPY -m pipeline.run --stages index";;
+  esac
+fi
+
 echo
 "$VPY" "$ROOT/scripts/check_env.py"
 

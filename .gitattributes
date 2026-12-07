@@ -1,0 +1,14 @@
+﻿# 统一行尾为 LF。
+#
+# kb_version 是「语料 + 系数表 + 公式代码」的内容哈希（server/common/version.py）。
+# 如果同一份仓库在 A 机器签出成 CRLF、在 B 机器签出成 LF，两边哈希不同，
+# 验收时就会看到"数据不一致"但其实是同一份数据。钉死 LF，指纹才可复现。
+* text=auto eol=lf
+
+# 二进制文件别碰
+*.png binary
+*.jpg binary
+*.pdf binary
+*.npy binary
+*.pkl binary
+*.zst binary
