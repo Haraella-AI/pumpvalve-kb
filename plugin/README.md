@@ -49,40 +49,66 @@
 
 ## 前置条件
 
-- 服务器已部署 `pump-kb`（见仓库 `deploy/`），且 `https://<域名>/healthz` 返回 ok
+- 服务器已部署 `pump-kb`（见仓库 `deploy/`），且 `https://<地址>/healthz` 返回 ok
 - DSH 凭据里有一条 `PUMP_KB_TOKEN`，值与服务端一致
+- 纯 IP 部署用的是 Caddy 内部 CA 签的 IP 证书，本机必须信任这个 CA，否则连接会报
+  `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`：
 
-## 配置
+  ```powershell
+  [Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS',
+      'D:\Documents\Workspace\pumpvalve-kb\deploy\certs\pump-kb-ca.crt', 'User')
+  ```
 
-`cordis.patch.yml` 就是全部配置，改三处即可：`url`、`serverName`（多套环境时区分）、凭据里的 token。
+  设完要**重启 DSH**（Node 只在进程启动时读这个变量）。有备案域名、走公网证书时不需要这一步。
 
-```yaml
-- insert:
-    - id: pump-kb-mcp
-      name: '@deepseek-ai/dsh-mcp-client'
-      config:
-        serverName: pump
-        transport: streamable-http
-        url: !!js "process.env.PUMP_KB_URL || 'https://pump.example.com/mcp'"
-        headers:
-          Authorization: 'Bearer ${credential:PUMP_KB_TOKEN}'
-        expandTemplates: true
-        toolCallTimeoutMs: 180000
-        startupTimeoutMs: 60000
-        closeTimeoutMs: 5000
-        maxInstructionBytes: 65536
-        failOnStartupError: false
-        reconnect:
-          enabled: true
-          initialDelayMs: 500
-          maxDelayMs: 30000
-          maxAttempts: 20
-```
+### token 放哪
 
-`url` 带一层 `PUMP_KB_URL` 环境变量兜底：设了就用它，没设就用默认域名。换服务器、或本机
-起一个服务联调时，不必改包、不必重装。
+**直接在插件配置页的「访问令牌」里粘贴即可**，和「设置 → 模型」里填 API 密钥是同一条路：
+表单把值交给 `ctx.remote.credentials.set('PUMP_KB_TOKEN', 值)`，写进
+`$DSH_HOME/.credentials.yaml`，**不进配置文件**。配置里只有凭据名
+（`tokenRef: PUMP_KB_TOKEN`，一般不用管，表单里也不显示）。
 
-`Bearer ` 前缀写在配置里，凭据值只填 token 本身。
+也可以绕开界面把令牌放在 `~/.dsh/.env` 的 `PUMP_KB_TOKEN=...`——那是凭据库的回退层，改动要
+**下次启动**才生效；界面里保存的凭据是热生效的，且 mcp-manager 会自动重建连接。
+
+## 配置（图形化）
+
+装好之后不用碰 YAML：
+
+1. 侧栏 **插件** → 已安装插件里打开 **泵阀知识库**（`@local/pump-kb-mcp-connection`）；
+2. 在 `pump-kb-mcp` 这一行点标题右侧的 **›**（行详情页）；
+3. 令牌区：粘贴服务器的 `PUMP_KB_TOKEN` → **保存令牌**；下方的「已设置 / 未设置」是从凭据库读回的状态；
+4. 配置区：**服务地址**、**连接超时**、**工具调用超时** → **保存**。
+
+两处保存都是即时的：令牌写凭据库、配置写 profile 的 patch，mcp-manager 随即重建连接，
+不用重启、不用重装。
+
+**恢复默认**删掉的只是用户层覆盖，值回到 `cordis.patch.yml` 里的那份默认（令牌不受影响，
+它在凭据库里，要用「清除令牌」才会删）。
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| 访问令牌 | 未设置 | 服务器的 `PUMP_KB_TOKEN`，写进 DSH 凭据；浏览器只能看到掩码与来源 |
+| 服务地址 | 空 | 形如 `https://203.0.113.10/mcp`（文档示例地址），首次使用时填自己的服务器 |
+| 连接超时 | 60000 ms | 连接 + 首次工具发现的预算 |
+| 工具调用超时 | 180000 ms | 检索要等知识库加载，`get_figure` 还要回传整张插图 |
+
+配置值存在 profile 的 `cordis.patch.yml`（用户层），本包自带的 `cordis.patch.yml` 是默认层。
+两层都由程序写，除非要做没有界面的批量部署，否则不用手改。
+
+### 它是怎么接起来的
+
+包里有宿主与浏览器两半：
+
+- `index.js` 把服务器登记给 DSH 的 MCP 管理器（`ctx.mcpManager.register('pump', …)`），
+  配置字段都标了 `.volatile()`——只有 volatile 字段会被投影成 settings 命名空间；
+- `client.js` 往「插件」页的 `plugins.row.config` 插槽注册一个页面，键是
+  `@local/pump-kb-mcp-connection#pump-kb-mcp`（包名#行 id），这就是上面那个 **配置** 入口的来源；
+- 配置保存走 `form.mutate`（ConfigEditor 写回 patch 并校验 revision）；令牌保存走
+  `ctx.remote.credentials.set(ref, value)`，落在凭据库，浏览器只读得回掩码与来源。
+
+`serverName` 固定为 `pump`，所以 `mcp__pump__*` 不变；令牌始终以
+`${credential:…}` 模板的形式存在，明文只落在 DSH 凭据里。
 
 ## 服务端升级时插件要不要跟着改
 
@@ -94,11 +120,11 @@
 | 新增 / 删除工具 | 不改 | 服务端的工具列表通知会刷新注册；7 个变 8 个不需要动这里 |
 | 工具增删参数 | 不改 | input schema 随工具定义下发 |
 | 升级 MCP 协议版本 | 不改 | SDK 优先 `2026-07-28`，自动回退旧修订 |
-| 重启、换容器、滚动升级 | 不改 | `reconnect` 指数退避自动回连（0.5 s 起，上限 30 s，20 次） |
-| 服务端提示词（INSTRUCTIONS）变长 | 不改（≤64 KB） | `maxInstructionBytes` 已放宽；超了会拒连 |
-| 首次检索加载模型慢 | 不改 | `toolCallTimeoutMs` 180 s；模型冷启动实测约 40 s |
-| 服务暂时不可达 | 不改 | `failOnStartupError: false`，DSH 照常启动，只是工具暂缺 |
-| 换域名 / 换 token | **要改** | 改 `url`（或设 `PUMP_KB_URL`）、改凭据 |
+| 重启、换容器、滚动升级 | 不改 | 连接由 MCP 管理器托管，断线自动重连 |
+| 服务端提示词（INSTRUCTIONS）变长 | 不改 | 上限由 DSH mcp-client 的默认值管 |
+| 首次检索加载模型慢 | 不改 | 工具调用超时在图形配置里可调，默认 180 s |
+| 服务暂时不可达 | 不改 | 只是这组工具暂缺，DSH 照常启动 |
+| 换域名 / 换 token | **要改** | 服务地址在图形配置里改；token 改 DSH 凭据 |
 | 服务端低于 1.7.0 | 兼容 | `get_figure` 只回题注与页码，没有内联图片，其余照常 |
 
 **不要改 `serverName`。** 它是钉死的契约：`mcp__pump__*` 一旦改名，会话历史里的工具调用记录
@@ -111,7 +137,8 @@
 
 ```bash
 # 在服务器或任意能访问它的机器上
-PUMP_KB_URL=https://pump.example.com/mcp PUMP_KB_TOKEN=<token> python tests/test_http.py
+PUMP_KB_URL=https://<你的服务器>/mcp PUMP_KB_TOKEN=<token> \
+  SSL_CERT_FILE=deploy/certs/pump-kb-ca.crt python tests/test_http.py
 ```
 
 在 DSH 里问"离心泵汽蚀余量怎么计算"，应看到一次 `mcp__pump__search_book` 调用，回答带

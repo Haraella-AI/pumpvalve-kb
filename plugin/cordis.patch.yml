@@ -1,34 +1,25 @@
 # 泵阀知识库 MCP 连接。
 #
+# 这一行现在是一个真正的 Host 插件（index.js + client.js），不是直接把
+# dsh-mcp-client 钉在 YAML 里：它把服务器登记给 MCP 管理器，连接参数成为插件自己的
+# Config，因此能在「插件」页里用表单改（地址、凭据名、两个超时），改完即时重连。
+#
+# 下面的 config 只是默认值；在表单里保存后，DSH 会把值写进 profile 的
+# cordis.patch.yml，以用户层覆盖这里的默认值（「恢复默认」即删除这层覆盖）。
+#
 # 兼容性约定（服务端升级时这里通常不用改）：
-#   - serverName 是钉死的契约：mcp__pump__* 不变，会话历史与权限规则才不作废
+#   - serverName（代码里的 pump）是钉死的契约：mcp__pump__* 不变，会话历史与权限规则才不作废
 #   - 工具清单、参数 schema、协议版本全部由服务端下发，新增工具无需改配置
-#   - reconnect 让服务重启 / 滚动升级后自动回连，不必重启 DSH
-#   - failOnStartupError: false 让服务不可达时 DSH 照常启动
-#   - maxInstructionBytes 放宽到 64 KB，服务端提示词变长也不会被拒连
-#   - url 可由 PUMP_KB_URL 环境变量覆盖：换服务器或本机联调不必改包
+#   - 连接由 MCP 管理器托管：服务重启后自动重连，不必重启 DSH
+#   - 服务不可达时只缺这组工具，DSH 照常启动
 - insert:
     - id: pump-kb-mcp
-      name: '@deepseek-ai/dsh-mcp-client'
+      name: '@local/pump-kb-mcp-connection'
       config:
-        serverName: pump
-        transport: streamable-http
-        url: !!js "process.env.PUMP_KB_URL || 'https://pump.example.com/mcp'"
-        headers:
-          # token 存 DSH 凭据，值只填 token 本身；Bearer 前缀写在这里
-          Authorization: 'Bearer ${credential:PUMP_KB_TOKEN}'
-        expandTemplates: true
-        # 服务端首次检索要加载 bge-m3（实测约 40 s），get_figure 还会回传整张插图
-        toolCallTimeoutMs: 180000
+        # 这里不写死任何真实地址：装上后到插件页的「配置」里填。
+        # 示例：https://203.0.113.10/mcp（RFC 5737 文档网段，不是真实主机）
+        url: ''
+        # 令牌存在 DSH 凭据里，这里只写凭据名；Bearer 前缀由插件拼
+        tokenRef: PUMP_KB_TOKEN
         startupTimeoutMs: 60000
-        closeTimeoutMs: 5000
-        # 服务端 INSTRUCTIONS 目前约 1.6 KB；放宽上限，升级后变长也不至于拒连
-        maxInstructionBytes: 65536
-        # 服务不可达时不要把 DSH 启动一起拖垮
-        failOnStartupError: false
-        reconnect:
-          enabled: true
-          initialDelayMs: 500
-          maxDelayMs: 30000
-          # 默认 10 次约 2.5 分钟就放弃；重建镜像、滚动升级常超过这个时间
-          maxAttempts: 20
+        toolCallTimeoutMs: 180000

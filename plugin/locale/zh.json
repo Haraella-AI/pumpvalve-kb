@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "泵阀知识库",
-    "description": "通过 HTTPS 连接远端的泵阀设计知识库 MCP 服务器，让智能体检索原文、读整页、取插图、按公式计算、按系数表查值。工具以 mcp__pump__* 出现，共 7 个：search_book、read_page、get_figure、list_formulas、calculate、list_tables、lookup_table。收录哪些书由服务器决定，每条结果的 book 字段标明出处；服务器新增书目时插件无需更新。需要服务器可达，并在 DSH 凭据中配置 PUMP_KB_TOKEN。服务器暂时不可达时 DSH 仍能正常启动，只是这组工具暂不可用；关闭该连接只会移除这 7 个工具。"
+    "description": "通过 HTTPS 连接远端的泵阀设计知识库 MCP 服务器，让智能体检索原文、读整页、取插图、按公式计算、按系数表查值。工具以 mcp__pump__* 出现，共 7 个：search_book、read_page、get_figure、list_formulas、calculate、list_tables、lookup_table。服务地址、凭据名与两个超时都可以在插件页的行详情里用表单修改，保存即重连，不必改 YAML。收录哪些书由服务器决定，每条结果的 book 字段标明出处；服务器新增书目时插件无需更新。需要服务器可达，并在 DSH 凭据中配置 PUMP_KB_TOKEN。服务器暂时不可达时 DSH 仍能正常启动，只是这组工具暂不可用；关闭该连接只会移除这 7 个工具。"
   }
 }

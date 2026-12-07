@@ -125,39 +125,32 @@
 
 ## 四、配置
 
-`plugin/cordis.patch.yml`（生产形态，本机不装 Python）：
+**图形化**：装好插件后在「插件」页打开「泵阀知识库」，点 `pump-kb-mcp` 这一行的 **配置**，
+服务地址、凭据名、连接超时、工具调用超时都是表单字段，保存即重连。
+
+**文本层**（默认值 / 批量部署）是 `plugin/cordis.patch.yml`：
 
 ```yaml
 - insert:
     - id: pump-kb-mcp
-      name: '@deepseek-ai/dsh-mcp-client'
+      name: '@local/pump-kb-mcp-connection'
       config:
-        serverName: pump
-        transport: streamable-http
-        url: !!js "process.env.PUMP_KB_URL || 'https://pump.example.com/mcp'"
-        headers:
-          Authorization: 'Bearer ${credential:PUMP_KB_TOKEN}'
-        expandTemplates: true
-        toolCallTimeoutMs: 180000
+        url: 'https://203.0.113.10/mcp'
+        tokenRef: PUMP_KB_TOKEN
         startupTimeoutMs: 60000
-        maxInstructionBytes: 65536
-        failOnStartupError: false
-        reconnect:
-          enabled: true
-          initialDelayMs: 500
-          maxDelayMs: 30000
-          maxAttempts: 20
+        toolCallTimeoutMs: 180000
 ```
 
-三处可改：`url`（或设 `PUMP_KB_URL` 环境变量覆盖）、`serverName`（多套环境时区分）、DSH 凭据里的 `PUMP_KB_TOKEN`。
-`Bearer ` 前缀写在配置里，凭据值只填 token 本身。
+表单保存的值写进 profile 的 `cordis.patch.yml`（用户层），覆盖这里的默认值；「恢复默认」
+删掉的就是这层覆盖。`serverName`（代码里的 `pump`）不是配置项——它是 `mcp__pump__*` 的契约。
 
-`toolCallTimeoutMs` 设 180 秒，是因为**首次检索要加载 bge-m3 模型**（实测冷启动 38.7 秒），后续调用在 1 秒内。
-计算类工具不加载模型，毫秒级返回。
+令牌始终以 `${credential:PUMP_KB_TOKEN}` 模板存在，明文只落在 DSH 凭据里；`Bearer ` 前缀由插件拼。
 
-`failOnStartupError: false` 是刻意的：远端偶发不可达时 DSH 仍能启动，只是这组工具暂不可用。
-`reconnect` 负责服务重启、重建镜像后自动回连，不必重启 DSH。
-本机直连做开发时的 stdio 配置见第六节。
+`toolCallTimeoutMs` 默认 180 秒，是因为**全装档首次检索要加载 bge-m3 模型**（实测冷启动 38.7 秒），后续调用在 1 秒内。
+轻装（BM25）档没有加载这一步，首次检索实测 0.3 秒。计算类工具不加载模型，毫秒级返回。
+
+连接由 DSH 的 MCP 管理器托管：服务不可达时只是这组工具暂缺，DSH 照常启动；服务重启后自动回连，
+不必重启 DSH。本机直连做开发时的 stdio 配置见第六节。
 
 ## 五、安装与验证
 
@@ -174,8 +167,9 @@
 5. 自测：
 
    ```powershell
-   $env:PUMP_KB_URL='https://pump.example.com/mcp'
+   $env:PUMP_KB_URL='https://<你的服务器>/mcp'
    $env:PUMP_KB_TOKEN='<token>'
+   $env:SSL_CERT_FILE='deploy\certs\pump-kb-ca.crt'   # 纯 IP 部署：信任 Caddy 内部 CA
    python tests/test_http.py
    ```
 

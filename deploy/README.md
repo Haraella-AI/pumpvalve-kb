@@ -21,6 +21,18 @@
 | CPU | 2 核 | 1 核 |
 | 首次检索 | 加载模型约 40 s（不含首次下载） | 无 |
 
+## 当前这台实例
+
+| 项 | 值 |
+|---|---|
+| 地址 | `https://<服务器 IP>/mcp`（安全组只放行 22 / 443） |
+| 机器 | 阿里云 2 核 / 1.7 GB / Ubuntu 26.04 / Python 3.14 |
+| 档位 | **轻装（BM25）**——全装要常驻 bge-m3 约 2.1 GB，这台内存不够，会被 OOM kill |
+| 进程 | systemd `pump-kb.service`，`127.0.0.1:8848`；Caddy 2.6.2 反代 443 |
+| 证书 | Caddy 内部 CA 签的 IP 证书，见 `Caddyfile.ip`；客户端信任 `certs/pump-kb-ca.crt` |
+| token | `/etc/pumpvalve-kb.env`（600，root） |
+| 数据 | `data/index/` 随仓库上传，未在服务器重建；`kb_version=1.8.0+d-61e35c751a` |
+
 ## 方式 A：Docker（推荐）
 
 ```bash
@@ -82,7 +94,7 @@ sudo -u pumpkb env HF_HOME=/opt/pumpvalve-kb/data/work/hf \
 
 ## TLS 与域名
 
-Caddy 一行搞定证书：
+**有备案域名**（推荐，客户端零配置）：Caddy 自动申请公网证书。
 
 ```bash
 sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
@@ -90,28 +102,55 @@ sudo sed -i "s/{$PUMP_KB_DOMAIN}/pump.example.com/" /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
 
-没有域名也行：`caddy reverse-proxy --from :8443 --to 127.0.0.1:8848`（自签证书，DSH 端需信任）。
+**只有 IP**（本仓库现在这台就是这个形态）：用 `deploy/Caddyfile.ip`，Caddy 内部 CA 签一张
+IP 证书。客户端必须信任该 CA，否则握手报 `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`：
+
+```bash
+sudo cp deploy/Caddyfile.ip /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+sudo cat /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt   # 就是 deploy/certs/pump-kb-ca.crt
+```
+
+```powershell
+# 本机：让 Node（DSH）信任它，然后重启 DSH
+[Environment]::SetEnvironmentVariable('NODE_EXTRA_CA_CERTS',
+    'D:\Documents\Workspace\pumpvalve-kb\deploy\certs\pump-kb-ca.crt', 'User')
+```
+
+Caddyfile 里那句 `default_sni` 不是可选项：客户端用 IP 连不会发 SNI，Caddy 会拿网卡地址
+（阿里云是内网 IP）去挑证书，永远挑不到，握手直接断。原因写在 `Caddyfile.ip` 的注释里。
+
 内网使用可以省掉 TLS，但 token 会在明文里传，**不建议**。
 
 ## 客户端（每台本机）
 
-只装 DSH 插件，不需要 Python：
+只装 DSH 插件，不需要 Python。装好后在 **插件** 页打开「泵阀知识库」，点这一行的 **配置**：
+服务地址、凭据名、连接超时、工具调用超时都是表单字段，保存即重连，不用碰 YAML。
+
+三件事要先就位：
+
+1. DSH 凭据里有一条 `PUMP_KB_TOKEN`（值只填 token 本身，`Bearer ` 前缀由插件拼）；
+2. 纯 IP 部署要信任 Caddy 的 CA（`NODE_EXTRA_CA_CERTS`，见上一节）；
+3. 服务器可达（`https://<地址>/healthz` 返回 ok）。
+
+没有界面时（批量部署、CI）直接写 profile 的 `cordis.patch.yml` 也行，字段与表单一一对应：
 
 ```yaml
-# plugin/cordis.patch.yml
-transport: streamable-http
-url: 'https://pump.example.com/mcp'
-headers:
-  Authorization: 'Bearer ${credential:PUMP_KB_TOKEN}'
+- insert:
+    - id: pump-kb-mcp
+      name: '@local/pump-kb-mcp-connection'
+      config:
+        url: 'https://<服务器 IP>/mcp'
+        tokenRef: PUMP_KB_TOKEN
+        startupTimeoutMs: 60000
+        toolCallTimeoutMs: 180000
 ```
-
-token 存到 DSH 的凭据里（值只填 token 本身，前缀 `Bearer ` 已写在配置中）。
 
 ## 自测
 
 ```bash
-PUMP_KB_URL=https://pump.example.com/mcp PUMP_KB_TOKEN=<token> \
-  python tests/test_http.py
+PUMP_KB_URL=https://<服务器 IP>/mcp PUMP_KB_TOKEN=<token> \
+  SSL_CERT_FILE=deploy/certs/pump-kb-ca.crt python tests/test_http.py
 ```
 
 会先探 `/healthz`，再校验“无 token 必须 401”，最后跑 `calculate` 与 `lookup_table`。
@@ -132,7 +171,7 @@ docker compose up -d --build
 
 - [ ] `PUMP_KB_TOKEN` 是 32 字节随机值，不是 `change-me`
 - [ ] 8848 只绑 `127.0.0.1`，安全组未放行
-- [ ] 对外只有 443，证书有效
+- [ ] 对外只有 443（安全组未放行 8848），证书链与客户端信任已对齐
 - [ ] 服务账号无登录 shell、仓库只读
 - [ ] 日志不打印 token（当前实现不打印）
 

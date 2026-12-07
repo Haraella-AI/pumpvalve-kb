@@ -1,0 +1,47 @@
+# 只有 IP、没有备案域名时的 Caddyfile 模板。
+#
+#   # 先把下面两处 203.0.113.10 换成服务器的公网 IP，再：
+#   sudo cp deploy/Caddyfile.ip /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
+#
+# 203.0.113.10 是 RFC 5737 的文档示例网段，永远不是真实主机——照抄不会连上任何地方。
+#
+# 两个 IP 部署特有的坑，其它地方看不到：
+#
+# 1. default_sni 必须写。
+#    TLS 规范的 SNI 只允许主机名，客户端用 IP 直连时不会发 SNI。Caddy 拿不到 SNI 时
+#    会退而用“连接进来的本机地址”去挑证书；云主机（阿里云 ECS 等）的公网 IP 是 NAT
+#    出来的，网卡上只有内网地址，于是永远挑不到这张只签了公网 IP 的证书，握手阶段直接
+#    断连（客户端只看到 UNEXPECTED_EOF）。
+#
+# 2. 证书是 Caddy 内部 CA 签的，不是公网信任链。
+#    客户端要显式信任 deploy/certs/pump-kb-ca.crt（NODE_EXTRA_CA_CERTS），
+#    或者买域名 + 备案后换回 deploy/Caddyfile（真证书，零客户端配置）。
+{
+	default_sni 203.0.113.10
+}
+
+https://203.0.113.10 {
+	tls internal
+	encode gzip
+
+	handle /healthz {
+		reverse_proxy 127.0.0.1:8848
+	}
+
+	# MCP：Caddy 不动 Authorization，Bearer 由服务自身校验
+	handle /mcp* {
+		reverse_proxy 127.0.0.1:8848 {
+			header_up Host {host}
+		}
+	}
+
+	handle {
+		respond "pump-kb" 404
+	}
+
+	log {
+		output file /var/log/caddy/pump-kb.log
+		format json
+	}
+}

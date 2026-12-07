@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import pickle
+import sys
 
 import numpy as np
 
@@ -31,6 +32,7 @@ class Searcher:
         self.slugs = list(books or [paths.DEFAULT_BOOK])
         self.units = [self._load_unit(slug) for slug in self.slugs]
         self.model = None
+        self.model_note = ""
         if not light and any(u["emb"] is not None for u in self.units):
             self._load_model()
 
@@ -76,12 +78,31 @@ class Searcher:
                 "bm25": d["bm25"], "tokens": d.get("tokens"), "emb": emb}
 
     def _load_model(self):
-        from sentence_transformers import SentenceTransformer  # noqa: PLC0415
+        """装载向量模型；装不上就退回 BM25，不让整台服务起不来。
 
-        model = paths.model_path()
-        self.model = SentenceTransformer(model, device="cpu") if model \
-            else SentenceTransformer("BAAI/bge-m3", device="cpu")
-        self.model.max_seq_length = 512
+        轻装（没装 sentence-transformers）、没下模型、内存不够——三种都可能发生，
+        而且都发生在 _searcher() 第一次调用的线程里：抛出去就是工具报错，
+        用户只看到 “Error executing tool search_book”。降级要显式留痕。
+        """
+        try:
+            from sentence_transformers import SentenceTransformer  # noqa: PLC0415
+        except ImportError as e:
+            self._degrade(f"未安装 sentence-transformers（{e}）")
+            return
+
+        try:
+            model = paths.model_path()
+            self.model = SentenceTransformer(model, device="cpu") if model \
+                else SentenceTransformer("BAAI/bge-m3", device="cpu")
+            self.model.max_seq_length = 512
+        except Exception as e:  # noqa: BLE001  下不动/内存不足/权重损坏都在这里
+            self.model = None
+            self._degrade(f"向量模型加载失败（{type(e).__name__}: {e}）")
+
+    def _degrade(self, why: str) -> None:
+        self.model = None
+        self.model_note = why
+        print(f"[pump-kb] 检索降级为 BM25：{why}", file=sys.stderr)
 
     # ---------------------------------------------------------------- 检索
     @property
