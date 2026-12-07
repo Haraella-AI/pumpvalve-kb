@@ -3,7 +3,7 @@
 拓扑是两段式：**MCP 服务在服务器，DSH 在本机**。本机不需要 Python，也不存语料。
 
 > 这里是参考实现（Docker / 域名 / 全装）。**已经真实落地过一次的是"无 Docker + 只有 IP + 轻装"**，
-> 逐条命令、期望输出和踩过的坑在同仓的 [服务器部署手册](../docs/服务器部署.md)——第一次部署
+> 逐条命令、期望输出和踩过的坑在同仓的 [服务器部署](../docs/部署/服务器部署.md)——第一次部署
 > 建议直接照那份走，本文当作变体参考。
 
 ```
@@ -35,7 +35,7 @@
 | 进程 | systemd `pump-kb.service`，`127.0.0.1:8848`；Caddy 2.6.2 反代 443 |
 | 证书 | Caddy 内部 CA 签的 IP 证书，见 `Caddyfile.ip`；根证书在 `/ca.crt` 上发布，客户端自助取回并核对指纹（见下） |
 | token | `/etc/pumpvalve-kb.env`（600，root） |
-| 数据 | `data/index/` 是构建产物（`.gitignore` 里），这台是从本机 tar 上去的，没在服务器重建；`kb_version=1.8.0+d-61e35c751a`（CRLF 工作区算出的值，clone 出来是 `d-8d54bdb365`） |
+| 数据 | `data/index/` 是构建产物（`.gitignore` 里），这台是从本机 tar 上去的，没在服务器重建；因此 `kb_version` 带的是那次 tar 时的内容哈希 |
 
 ## 方式 A：Docker（推荐）
 

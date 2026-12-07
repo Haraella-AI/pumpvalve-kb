@@ -3,7 +3,7 @@
 第4章（相似理论）剩余系数表 + 第8章（水力设计）4 张表
 
 每张表都渲染 PDF 页（scale 3~10）→ 裁剪 → 逐格对页图核过（verified='image'），
-裁剪凭证见 samples/verify/<table_id>.png。
+裁剪凭证见 books/modern-pump-design/tables/verify/<table_id>.png。
 
 核对方式：除逐格看字外，还用表内自洽性反查——
   · 表4-4/4-6 每一格都能由「表4-3/4-5 的读数 × 设计点参数」复算出来（±末位取整）；

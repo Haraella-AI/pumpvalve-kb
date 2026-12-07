@@ -4,7 +4,7 @@
 
 表21-3 / 21-4 / 21-6 / 21-7 / 21-8 / 21-9 / 21-13 / 21-14 / 21-17。
 每条都渲染 PDF 页图（书页 P = PDF 索引 P+11）后逐格核对，verified='image'，
-裁剪凭证在 samples/verify/t21_*.png。
+裁剪凭证在 books/modern-pump-design/tables/verify/t21_*.png。
 
 表中多级表头已展开进列名（如 零件与轴的配合/过盈配合），不丢层级。
 书上有几处印刷/扫描缺陷，一律照书录入并在 note 写明，没有改数。

@@ -4,7 +4,7 @@
 的选值系数表。
 
 每张表都是「渲染页图 → 裁表 → 逐格读」得来的，verified='image'，没有照 OCR 抄。
-核对图存在 samples/verify/<table_id>.png。
+核对图存在 books/modern-pump-design/tables/verify/<table_id>.png。
 
 三处必须说明的页图与 OCR 不符（详见各表 note 与本文件末尾 REPORT）：
   * 表15-6 第 3 行的符号是 K_b（叶轮出口宽度修正系数），不是 OCR 认定的 κ；

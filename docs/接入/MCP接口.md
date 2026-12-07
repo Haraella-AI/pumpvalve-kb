@@ -1,0 +1,113 @@
+# MCP 接口
+
+服务端实现位于 `server/pump/server.py`，基于 Python 与 MCP SDK 2.x，以远端 streamable-http 传输，使用 Bearer 鉴权。工具命名空间为 `mcp__pump__*`，共 7 个工具，服务版本 1.8.0。
+
+```
+本机 DSH ──HTTPS + Bearer──▶ Caddy :443 ──▶ 127.0.0.1:8848 ──▶ books/ compute/ data/index/
+```
+
+TLS 由反向代理终结，鉴权在服务进程内完成。服务为只读，不执行建库操作；修改服务端代码后重启进程即可生效。
+
+## 1. 检索工具
+
+| 工具 | 入参 | 返回值 |
+|---|---|---|
+| `search_book` | `query`（中文，建议包含专业术语）、`top_k`（1–8，默认 5）、`scope`（学科标签，可省略） | 每条结果含 book、chapter、section、book_page、text、parent_excerpt |
+| `read_page` | `book_page`（印刷页码）、`book`（书目 slug，可省略） | 该页完整原文（不超过 6,000 字）与书名 |
+| `get_figure` | `fig_id`（如 `图6-26`，兼容 `图6—26`）、`book`、`inline`（默认 `true`） | 图片文件（PNG 内联返回）与题注、书页码、尺寸、bbox |
+
+**书目与 scope。** 书目由 `books/*/book.yaml` 登记，其中 `domains` 字段声明内容所属学科，`applies_to` 字段声明适用的服务。`scope="mechanical"` 在默认书目集合上进一步按学科收窄。无书目匹配时返回 `没有书匹配 scope=...`，不会静默返回空结果。
+
+**书目不在客户端固定。** 新增书籍只需在服务器建库并重启服务，开场白、`/healthz` 的 `books` 字段与 `search_book` 的 `books` 字段会相应更新。
+
+**跨书定位。** 省略 `book` 时先查询默认书目，若默认书目不含该项再查找唯一包含该项的书目；两个以上书目同时包含时返回 `candidates`，要求调用方指定 `book`，不做默认选择。
+
+## 2. 计算工具
+
+| 工具 | 入参 | 返回值 |
+|---|---|---|
+| `list_formulas` | `query`（关键词，按空格分词后取交集）、`chapter`；均不填写时返回章节索引 | id、名称、书页、参数名及单位、返回单位 |
+| `calculate` | `formula_id`、`params`（键名与参数名一致） | value、unit、book_page、latex、validity、lookups、cite、kb_version |
+| `list_tables` | `query`、`chapter`；均不填写时返回 54 张表的摘要 | table_id、表号、名称、书页、键、列 |
+| `lookup_table` | `table_id`、`key`、`column`（多列表必填） | value、unit、book_page、note、warning、cite、kb_version |
+
+**设置计算工具的原因。** 原书存在印刷错误，模型对检索所得的公式文本心算时会照抄错误结果，例如 p692 将 `0.48 × 9.6` 印为 `4.68`，正确值为 `4.61`。`calculate` 与 `lookup_table` 返回经 159 条公式断言、256 条表格检查校验后的数值，并以 `warning` 字段说明原书印刷值与库内取值。完整勘误清单见 [公式](../数据/公式.md)。
+
+**`list_formulas` 的分层返回。** 94 条公式一次性返回会增加模型选择错误的概率。不填写参数时只返回章节索引，指定 `chapter` 或 `query` 时才展开为清单。
+
+**多词查询。** `query` 按空格、顿号、逗号分词后取交集，并先滤除「计算」「公式」「值」等泛词，避免「扬程 计算」中的「计算」占据选择权重。若无同时命中的公式，则退化为命中区分度最高的单个词，并在返回的 `hint` 字段中说明实际匹配方式。
+
+**`lookups` 字段。** 部分公式内部会查表获取系数，例如 `motor_power` 查询表8-9 的 k 与表8-10 的 ηt。这些系数不出现在入参中，但结果依赖它们，因此一并返回：
+
+```json
+"lookups": [
+  {"table_id": "t8_9_k",      "label": "表8-9",  "key": 16.24, "value": 1.15, "book_page": 247},
+  {"table_id": "t8_10_eta_t", "label": "表8-10", "key": "直联传动", "value": 1.0, "book_page": 247}
+]
+```
+
+缺少该字段时，模型只能凭记忆填写系数值，等于将可核实的数值降级为推测。
+
+## 3. 服务端回答规则
+
+以下规则随连接注入系统提示词，用户无需自行编写：
+
+```
+1. 用户提出泵相关问题时，必须先调用 search_book 检索，不得凭记忆作答。
+2. 检索结果不足或片段不完整时，可换关键词重试，或用 read_page 读取该页完整原文。
+3. 回答必须标注出处：[第X章 X.X，第P页]；涉及插图时注明"图X-Y"。
+4. 数值、公式、系数只能来自检索结果或 read_page 原文，禁止自行推算或补全。
+5. 检索结果与问题无关时，明确回答"本书未涉及该内容"。
+6. 多轮追问时，每次都要用本轮问题重新检索。
+```
+
+完整版本（包含工具调用顺序与判据类问题的处理方式）见 `server/pump/server.py` 的 `INSTRUCTIONS` 常量。
+
+## 4. 客户端配置
+
+**图形界面。** 安装插件后打开「泵阀知识库」，点击 `pump-kb-mcp` 一行的配置入口，服务地址、凭据名、连接超时与工具调用超时均为表单字段，保存后立即重连。
+
+**配置默认值。** 位于 `plugin/cordis.patch.yml`，用于批量部署：
+
+```yaml
+- insert:
+    - id: pump-kb-mcp
+      name: '@local/pump-kb-mcp-connection'
+      config:
+        url: 'https://203.0.113.10/mcp'
+        tokenRef: PUMP_KB_TOKEN
+        startupTimeoutMs: 60000
+        toolCallTimeoutMs: 180000
+```
+
+表单保存的值写入 profile 的 `cordis.patch.yml`（用户层），覆盖此处的默认值；「恢复默认」删除的即为该覆盖层。`serverName`（代码中的 `pump`）不是配置项，而是 `mcp__pump__*` 的命名约定，修改后会话历史与权限规则将失效。
+
+令牌以 `${credential:PUMP_KB_TOKEN}` 模板形式存在，明文只保存在 DSH 凭据库中。
+
+`toolCallTimeoutMs` 默认为 180 秒，原因是全量档首次检索需加载 bge-m3 模型（冷启动 38.7 秒），后续调用在 1 秒内完成；轻量档 BM25 首次检索为 0.3 秒。计算类工具不加载模型，响应在毫秒级。
+
+连接由 DSH 的 MCP 连接管理器托管。服务不可达时仅对应工具暂缺，DSH 可正常启动；服务重启后自动重连，无需重启 DSH。
+
+## 5. HTTP 接口
+
+```bash
+python -m server.pump.server --http --host 0.0.0.0 --port 8848 --token <token>
+```
+
+- `/healthz` 不需要鉴权，供容器与反向代理探活；其余路径要求 `Authorization: Bearer <token>`。
+- 环境变量 `PUMP_KB_TOKEN` 等价于 `--token` 参数。`--host 0.0.0.0` 且未设置令牌时，启动过程会输出警告。
+- 服务无状态，返回 JSON，可部署多副本，不依赖 SSE 长连接。
+- **Host 头默认不校验。** MCP SDK 在 `--host` 为 `127.0.0.1` 时自动仅放行 localhost，而反向代理会转发原始域名，该检查开启时所有外部请求将返回 421。需要开启 DNS rebinding 防护时，显式设置 `PUMP_KB_ALLOWED_HOSTS=pump.example.com`（逗号分隔，支持 `域名:端口`）。
+
+## 6. 本地开发
+
+修改服务端代码时可绕过反向代理，使用 stdio 直连。该方式要求本机具备 Python 环境与 `requirements/light.txt` 中的依赖：
+
+```yaml
+transport: stdio
+command: '<repo>/.venv/Scripts/python.exe'
+args: ['<repo>/server/pump/server.py']
+cwd: '<repo>'
+```
+
+该方式不应作为生产形态使用。每台机器各自保存语料与索引会导致版本漂移，即不同机器对同一问题给出带页码但数值不同的答案。

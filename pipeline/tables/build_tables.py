@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-生成 kb/tables.json —— 第8章选型系数表 + 表4-1
+生成 compute/tables/tables.json —— 第8章选型系数表 + 表4-1
 
 每条数据都对着 PDF 页图逐格核过（verified="image"），不是直接搬 OCR。
 核验发现的两处源数据问题记在 note 里，见 t4_1_ns 与 t8_7_eff_deepwell。

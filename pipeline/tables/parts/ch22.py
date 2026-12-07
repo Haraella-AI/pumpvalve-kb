@@ -2,7 +2,7 @@
 """
 第 22 章（泵的轴封）选值表 —— 表22-3、22-4、22-6、22-8、22-9、22-10、22-12、22-22、22-23
 
-每一格都对着 PDF 页图核过（书页 P = PDF 索引 P+11），核对图见 samples/verify/<table_id>.png。
+每一格都对着 PDF 页图核过（书页 P = PDF 索引 P+11），核对图见 books/modern-pump-design/tables/verify/<table_id>.png。
 表22-18（耐腐蚀合金材料选用表，p705-706）未录，原因见交付说明。
 
 约定：

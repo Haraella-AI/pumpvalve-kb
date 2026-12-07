@@ -8,7 +8,7 @@
 局限：只能证明"这个数在那一页出现过"，不能证明它属于这个式子。
 所以还要靠 --strict 之外的抽查，以及公式本身能否复现该数（selftest 已保证）。
 
-用法: python samples/audit_formulas.py
+用法: python pipeline/qa/audit_formulas.py
 """
 from __future__ import annotations
 

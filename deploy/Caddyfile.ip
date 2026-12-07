@@ -34,7 +34,7 @@ https://203.0.113.10 {
 	# 证书是公开数据；难处在引导——客户端第一次取它时还没法验证 TLS，
 	# 所以只能 -k/-SkipCertificateCheck 取回，再拿 sha256sum 的指纹和部署者公布的值比对。
 	# 80 端口多数云主机不开（本仓库这台只开了 22/443），没法用明文 HTTP 绕开这个引导问题。
-	# 前提：把根证书放到这个目录（见 docs/服务器部署.md 第 6 节）：
+	# 前提：把根证书放到这个目录（见 docs/部署/服务器部署.md 第 7 节）：
 	#   sudo cp /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt /srv/pump-kb/ca.crt
 	handle /ca.crt {
 		root * /srv/pump-kb

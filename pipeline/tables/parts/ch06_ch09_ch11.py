@@ -2,7 +2,7 @@
 """
 分片：第6章（应用工程和选型）管路损失系数表 + 第9章表9-5 + 第11章表11-2/11-9
 
-每张表都对 PDF 页图逐格核过（verified='image'），裁剪凭证见 samples/verify/<table_id>.png。
+每张表都对 PDF 页图逐格核过（verified='image'），裁剪凭证见 books/modern-pump-design/tables/verify/<table_id>.png。
 渲染：book_page P = doc[P+11]，scale=4.0。
 
 核表发现（详见 note）：

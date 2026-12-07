@@ -6,7 +6,7 @@
 子代理如果凭空编一个数，这个数在那一页的 OCR 里根本不会出现。
 对不上的要么是 OCR 读错了（应当被报告），要么是录入错了——两者都要人工看。
 
-用法: python samples/audit_tables.py
+用法: python pipeline/qa/audit_tables.py
 """
 from __future__ import annotations
 

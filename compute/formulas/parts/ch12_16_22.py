@@ -2,7 +2,7 @@
 """
 分片：第12章（射流泵）、第13章（旋涡泵）、第15/16章（斜流/轴流泵）、第22章（轴封）
 
-只导出 `FUNCS`（dict 列表），由 pump-kb/formulas.py 的 _load_parts() 装配。
+只导出 `FUNCS`（dict 列表），由 compute/formulas/__init__.py 的 _load_parts() 装配。
 每个函数的 examples 都取自书上原算例的印刷结果；印刷值无法复现的，
 按规范改用 "derived"（自洽用例）并在 note 里写明原因，绝不伪造印刷值。
 
@@ -334,7 +334,7 @@ FUNCS = [
         latex=r't=\frac{\pi D}{z}',
         ret_unit='mm',
         validity='D 截面直径 mm；z 叶片数，或给 ns_cn 由表16-3 自动查',
-        note=('p516 表16-5：D=170 mm、z=5 → 106.81 mm。z 不给时按 kb/tables.json 的 t16_3_z_ns 由 n_s 查'
+        note=('p516 表16-5：D=170 mm、z=5 → 106.81 mm。z 不给时按 compute/tables/tables.json 的 t16_3_z_ns 由 n_s 查'
               '（n_s=500→5、600→5、700→4、850→4、1000→3、1250→3、1500→3）。'
               '弦长 l 由 l/t（1.40→1.00 沿径向递减）乘 t 得到。'),
         fn=axial_pitch,

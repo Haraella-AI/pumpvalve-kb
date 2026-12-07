@@ -3,10 +3,10 @@
 第5章（汽蚀补充）、第19章（轴向力）、第21章（轴强度）的可计算公式
 ================================================================
 
-只导出 ``FUNCS``（dict 列表），由 ``pump-kb/formulas.py`` 的 ``_load_parts()`` 装载；
+只导出 ``FUNCS``（dict 列表），由 ``compute/formulas/__init__.py`` 的 ``_load_parts()`` 装载；
 本文件不 import formulas.py，避免循环导入。
 
-断言规则（docs/公式脚本化规范.md）
+断言规则（docs/数据/公式.md）
 --------------------------------
 ``examples`` 每个用例的第二个元素必须是**书上印出来的数字**；
 印刷值不在公式页时，第三个元素写印刷值所在页号。
@@ -22,8 +22,8 @@
 * 轴功率→扭矩常数：p249/p250 印 9550，p624 印 9552。已有 ``torque`` 用 9552（p624），
   本分片另立 ``shaft_torque_9550`` 与 p249 例题对齐，不统一、不互相覆盖。
 * [τ] 只在表8-11（p249）给出（35 钢 34.3~44.1 MPa … 35CrMo 68.7~78.5 MPa），
-  该表不在 kb/tables.json 中，故 [τ] 一律作显式参数传入。
-  kb/tables.json 的 ``t21_3_allow_safety`` 是**许用安全系数 [n]**（5~28），
+  该表不在 compute/tables/tables.json 中，故 [τ] 一律作显式参数传入。
+  compute/tables/tables.json 的 ``t21_3_allow_safety`` 是**许用安全系数 [n]**（5~28），
   不是 [τ]，量纲不同，不能拿来当 [τ] 用。
 
 未收录的候选公式及原因
@@ -315,7 +315,7 @@ FUNCS = [
              '与 p249 式完全同形。p250 例题：M_n=2732.72 N·m、[τ]=49 MPa → d=0.0653 m，'
              '取标准 70 mm、轮毂 80 mm。'
              '[τ] 传入 MPa，内部乘 10⁶ 换成 Pa（p249 注明 [τ] 用 Pa）。'
-             'kb/tables.json 的 t21_3_allow_safety 是许用安全系数 [n]（5~28），不是 [τ]，不可混用。',
+             'compute/tables/tables.json 的 t21_3_allow_safety 是许用安全系数 [n]（5~28），不是 [τ]，不可混用。',
         fn=shaft_min_diameter,
         examples=((dict(mn_nm=2732.72, tau_mpa=49.0), 0.0653, 250),),
     ),
@@ -343,7 +343,7 @@ FUNCS = [
         validity='σ_s 为材料屈服极限 MPa，σ_d 为折算应力 MPa；[n] 查表21-3',
         note='p631 例题：40Cr 的 σ_s=736 MPa、σ_d=56.7 MPa → n=13；'
              '由 σ_s/σ_−1=736/402=1.83 查表21-3 得 [n]=17，n<[n] 故需再做疲劳计算。'
-             '[n] 可由 kb/tables.json 的 t21_3_allow_safety 查（键如 "合金钢 1.8"，列如 "轴上/键槽"）。',
+             '[n] 可由 compute/tables/tables.json 的 t21_3_allow_safety 查（键如 "合金钢 1.8"，列如 "轴上/键槽"）。',
         fn=shaft_safety_factor,
         examples=((dict(sigma_s_mpa=736.0, sigma_d_mpa=56.7), 13, 631),),
     ),
