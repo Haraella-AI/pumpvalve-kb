@@ -1,0 +1,36 @@
+slug: modern-pump-design
+title: 现代泵理论与设计
+authors:
+  - 关醒凡
+publisher: 中国宇航出版社
+year: 2011
+pages: 859
+language: zh-CN
+isbn: null
+
+# 学科与服务域：检索按这两个字段挑书，不靠目录名猜
+domains: [pump, mechanical]      # 水力/汽蚀/选型 + 强度/临界转速/轴封/材料
+applies_to: [pump]               # 只给泵服务用；阀服务需要时再显式加
+
+# 原件（books/modern-pump-design/source/ 不进 git）
+source:
+  file: 现代泵理论与设计（关醒凡）.pdf
+  sha256: 85c41995dcc4c75d1b08cf735998eaf71dbc090e89b62ff0b5bbb824ec1bf04b
+  size_mb: 71.9
+  text_layer: none      # 859 页均为整页扫描位图，无文字层，必须 OCR
+  page_image: "983x1455 px @150dpi"
+
+# 建库进度
+stages:
+  parse: done           # pages.jsonl  859 页
+  struct: done          # sections.jsonl 495 节 / chunks.jsonl 1,851 块
+  figures: done         # figures/ 1,249 张 + figures.jsonl
+  tables: done          # tables_raw.json；人工核对稿在 compute/tables/
+  index: done           # data/index/（embeddings 1,851×1024 + bm25）
+
+# 已知的坑与人工核过的例外，迁移时一并带上
+notes:
+  - 表4-1 德国列与表头公式不一致，以公式为准
+  - p692 的 pv 印刷值为 4.68，实为 4.61
+  - p149 的 v1 代入式丢了 /4，字面算得 0.385，正确 1.54 m/s
+  - p574 平衡孔面积印成 (3.02×10⁻¹)²，实为 (3.02×10⁻⁴)²

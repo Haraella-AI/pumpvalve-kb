@@ -1,0 +1,41 @@
+# ---- 运行时与依赖 ----
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+
+# ---- 模型与缓存（体积大，可重下）----
+.hfhome/
+.mscache/
+.mineru/
+.mineru_private/
+.uvcache/
+.dl/
+.libs/
+.userhome/
+torchinductor_*/
+jieba.cache
+
+# ---- 构建产物 ----
+data/index/
+data/release/
+data/work/
+*.npy
+*.pkl
+
+# ---- 原始书稿：版权 + 体积 ----
+books/*/source/
+
+# ---- 临时与本地配置 ----
+.tmp/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

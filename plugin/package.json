@@ -1,0 +1,16 @@
+{
+  "name": "@local/pump-kb-mcp-connection",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Connects the pump knowledge base MCP server (现代泵理论与设计) over stdio.",
+  "files": [
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

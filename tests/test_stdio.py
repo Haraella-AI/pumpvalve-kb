@@ -1,0 +1,70 @@
+# -*- coding: utf-8 -*-
+"""按 bundle 的启动方式，用 stdio 真连一次，确认 7 个工具对外可用。"""
+import asyncio
+import json
+import os
+import sys
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+W = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 仓库根
+PY = sys.executable                                              # 跑测试的解释器（需装好依赖）
+SERVER = os.path.join(W, "server", "pump", "server.py")
+
+
+def payload(res):
+    for block in res.content:
+        txt = getattr(block, "text", "")
+        if txt:
+            return json.loads(txt)
+    return None
+
+
+async def main():
+    params = StdioServerParameters(
+        command=PY, args=[SERVER], cwd=W,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8", "HF_HUB_OFFLINE": "1"},
+    )
+    async with stdio_client(params) as (r, w):
+        async with ClientSession(r, w) as s:
+            init = await s.initialize()
+            print("server:", init.server_info.name, init.server_info.version)
+            tools = (await s.list_tools()).tools
+            print("tools:", [t.name for t in tools])
+            print("instructions:", len(init.instructions or ""), "字符")
+
+            d = payload(await s.call_tool("list_formulas", {}))
+            print("\nlist_formulas() ->", d["mode"], d["total"], "个公式,", len(d["chapters"]), "章")
+
+            d = payload(await s.call_tool("list_formulas", {"query": "轴径"}))
+            print("list_formulas(轴径) ->", [f["id"] for f in d["formulas"]][:4])
+
+            d = payload(await s.call_tool("calculate", {
+                "formula_id": "shaft_power",
+                "params": {"q_m3s": 0.025, "h_m": 30.33, "eta": 0.776}}))
+            print("calculate(shaft_power) -> %.2f %s | %s" % (d["value"], d["unit"], d["cite"]))
+
+            d = payload(await s.call_tool("list_tables", {"chapter": "第22章"}))
+            print("list_tables(第22章) ->", d["count"], "张")
+
+            d = payload(await s.call_tool("calculate", {
+                "formula_id": "motor_power", "params": {"P_kW": 16.24, "drive": "直联传动"}}))
+            print("calculate(motor_power) -> %.3f %s | lookups: %s"
+                  % (d["value"], d["unit"],
+                     [(x["label"], x["key"], x["value"]) for x in d["lookups"]]))
+
+            d = payload(await s.call_tool("list_formulas", {"query": "扬程 计算"}))
+            print("list_formulas(扬程 计算) ->", [f["id"] for f in d["formulas"]][:4])
+
+            d = payload(await s.call_tool("lookup_table", {
+                "table_id": "t22_12_flush", "key": 100}))
+            print("lookup_table(t22_12_flush, 100) -> %s %s | %s"
+                  % (d["value"], d["unit"], d["cite"]))
+
+            d = payload(await s.call_tool("get_figure", {"fig_id": "图5-17"}))
+            print("get_figure(图5-17) ->", d.get("caption"))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
