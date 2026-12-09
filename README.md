@@ -15,27 +15,25 @@
 
 服务端已部署，客户端仅需安装一个 DSH 插件，不需要 Python 环境，不保存语料与索引。
 
-将下列内容发送给 Agent，并填入实际参数。步骤与故障处理由它从手册读取，提示词只保留参数与不可自行简化的约束：
+将下列内容发送给 Agent，并填入实际参数。步骤、硬性约束与故障处理都在手册里，提示词只提供参数与手册地址：
 
 ```text
-请在本机安装「泵阀知识库」DSH 插件：按手册执行安装与验收，完成后报告结果。
+请在本机安装「泵阀知识库」DSH 插件：先读手册的「硬性约束」，再按手册执行安装与验收，完成后报告结果；手册读不到时向我索取，不要凭推测操作。
 手册：https://raw.githubusercontent.com/Haraella-AI/pumpvalve-kb/main/docs/deploy/plugin-install.md
+镜像：https://raw.giteeusercontent.com/haraella/pumpvalve-kb/raw/main/docs/deploy/plugin-install.md
 
 服务器地址：https://<服务器 IP>/mcp
-访问令牌：<PUMP_KB_TOKEN>
 根证书 SHA-256：<指纹>
 插件包地址：https://<服务器 IP>/plugin/pump-kb-mcp-connection.tgz
-
-硬性约束：不得用「本地目录」安装（会记成 link: 依赖，重启即失效）；.tgz 装完不得删除或移动（否则后续插件操作报 ERR_PNPM_TARBALL_READ_LOCAL_TARBALL）；令牌只填值，不写入配置文件、不提交版本库。需要我在界面上点击的步骤，先给出点击路径；手册读取失败时向我索取，不要凭推测操作。
 ```
 
 参数说明：
 
-- **访问令牌**由部署者提供，存放于服务器 `/etc/pumpvalve-kb.env` 的 `PUMP_KB_TOKEN`。
+- **访问令牌**不写进提示词。凭据名固定为 `PUMP_KB_TOKEN`，值是服务端唯一的口令，由安装者本人到插件配置页粘贴；写进聊天记录、命令行历史或配置文件都等同泄露。部署者处的取值在服务器 `/etc/pumpvalve-kb.env` 的 `PUMP_KB_TOKEN`。
 - **根证书 SHA-256** 仅在使用纯 IP 与 Caddy 内部 CA 时需要；若服务端使用备案域名与公网证书，删除该行并跳过手册第 1 节。
 - **插件包哈希**取自服务器 `/plugin/SHA256SUMS`，用于确认下载完整、未被中间环节改坏；哈希与包同源，不构成来源凭证（来源由服务器地址与 CA 指纹保证）。
-- **手册地址**用 `raw.githubusercontent.com`：该地址返回纯文本，Agent 可直接抓取；GitHub 的 `blob` 页面是脚本外壳，抓到的是导航而非正文。路径为纯 ASCII，粘贴与抓取都不必转义；同样的内容也见 [插件安装](docs/deploy/plugin-install.md)，供人阅读。
-- **为何只留三条约束**：完整步骤写进提示词，会与手册分叉——手册能改，提示词不会跟着改。故步骤、验收与故障表只维护在手册一处，提示词只保留三条一旦漏读便无法挽回的约束。
+- **手册地址与其镜像**：首选 `raw.githubusercontent.com`；它不可达时用 Gitee 镜像 `raw.giteeusercontent.com`，同一份文件的只读副本，实测返回纯文本、抓取工具可直接读。要写直连域名——`gitee.com/…/raw/…` 会 302 过去，部分抓取工具不跟随跨域跳转。镜像是同步来的，可能滞后一次提交，故以 GitHub 为准。GitCode 只能人读：raw 子域只按 `blobs/<commit-sha>/…` 给出 `application/octet-stream`，blob 页面又是脚本壳（任意路径都回 200，正文由 JS 填）。
+- **为何提示词只有参数**：同一套步骤写两处必然分叉——手册能改，已经发出去的提示词不会。故步骤、硬性约束、验收与故障表只在手册维护，提示词只放参数与地址。
 
 ## 文档
 
