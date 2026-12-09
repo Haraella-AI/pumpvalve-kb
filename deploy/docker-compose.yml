@@ -15,7 +15,7 @@ services:
       dockerfile: deploy/Dockerfile
       args:
         TIER: ${TIER:-full}
-    image: pumpvalve-kb:1.8.0-${TIER:-full}
+    image: pumpvalve-kb:1.9.0-${TIER:-full}
     container_name: pump-kb
     # fail closed 时进程 exit 2：限制重试次数，避免配置错误变成无限重启
     restart: on-failure:5

@@ -24,7 +24,7 @@ Linux、容器里都能用。运行时按这个顺序找模型：
 
 ## kb_version 是怎么算的
 
-服务每次 `calculate` / `lookup_table` 都回传 `kb_version`，形如 `1.8.0+d-1a2b3c4d5e`：
+服务每次 `calculate` / `lookup_table` 都回传 `kb_version`，形如 `1.9.0+d-1a2b3c4d5e`：
 
 - 前半是服务/代码版本（`server/common/version.py` 的 `SERVICE_VERSION`）；
 - 后半是**数据内容哈希**：`book.yaml`、`pages.jsonl`、`chunks.jsonl`、`sections.jsonl`、

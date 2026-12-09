@@ -16,7 +16,7 @@ from functools import lru_cache
 from server.common import paths
 
 # 服务版本号：只在这里定义，MCP 握手与 kb_version 共用
-SERVICE_VERSION = "1.8.0"
+SERVICE_VERSION = "1.9.0"
 
 
 def _feed(h, p) -> None:
@@ -70,5 +70,5 @@ def data_version(book: str | None = None) -> str:
 
 
 def kb_version(book: str | None = None) -> str:
-    """``1.8.0+d-1a2b3c4d5e``：代码版本 + 数据版本，一眼能比。"""
+    """``1.9.0+d-1a2b3c4d5e``：代码版本 + 数据版本，一眼能比。"""
     return f"{SERVICE_VERSION}+{data_version(book)}"

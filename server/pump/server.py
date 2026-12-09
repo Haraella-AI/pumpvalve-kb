@@ -34,80 +34,69 @@ from server.common import catalog, paths, version  # noqa: E402
 
 _RULES = r"""使用规则
 
+适用性（先判断是否需要调用）
+
+· 适用：用户询问泵或阀门的原理、选型、计算、结构、材料、密封、故障、试验，且答复须
+  以本库原文为依据时，以 search_book 为入口；涉及具体数值的，再经 calculate 或
+  lookup_table 求得。
+· 不适用：闲聊、致谢、复述上文已给出的数值，以及与本库无关的软件、写作、行情、报价
+  类问题，均不调用任何工具。若确属泵阀问题而检索无结果，则按规则 3 答复「知识库未
+  涉及」。
+· 同一次问答中不得重复检索同一问题；追问涉及不同泵型、参数或工况时，须以新问题重新
+  检索。
+
 一、检索
-1. 用户提出泵相关问题时，必须先调用 search_book，不得凭记忆作答。只关心机械（材料、强度、
-   密封）或化工（介质、腐蚀）内容时，传 scope 收窄学科范围。
-2. 检索结果不足或片段被截断时，换关键词重试，或用 read_page 读取该页原文。多本书时
-   read_page / get_figure 会自动找唯一含该项的书；同一页码或图号在书中重复出现时返回
-   candidates，此时必须用 book 指定，不得猜测。get_figure 会连图片一并返回，看图说话，
-   不要凭题注猜内容。
-3. 检索结果与问题无关时，直接回答"知识库未涉及该内容"，不得用通用知识替代。
-4. 多轮追问时，用本轮问题重新检索，不得沿用上一轮的证据。
+1. 泵阀问题应先调用 search_book，不得凭记忆作答。仅涉及机械（材料、强度、密封）或
+   化工（介质、腐蚀）内容时，通过 scope 收窄学科范围。
+2. 检索片段被截断或需查看整页原文时，调用 read_page；需要图形时调用 get_figure，并
+   以图形内容为准，不得依据题注推断。同一页码或图号在多本书中重复出现时，依据返回值
+   中的 candidates，以 book 指定。
+3. 检索结果与问题无关时，应直接答复「知识库未涉及该内容」，不得以通用知识替代。
 
 二、计算
-5. 凡需要算出具体数值，必须走 list_formulas → calculate，或 list_tables → lookup_table，
-   禁止照着检索到的公式文本自行心算、推算或补全。中间值（包括"换个参数会怎样"）同样走工具。
-6. 离散选型（电机极数、传动方式、材料、口径）先 list_tables 查表，如极数到同步转速见
-   表8-2；没有对应表就不要写具体档位。
-   例外：pump_efficiency、motor_power、motor_rated_speed、axial_pitch 已内置查表，直接调
-   公式即可，不要手动 lookup；它们返回的 lookups 带页码，引用时用那里的值。
-7. lookups 是公式内部查表得到的系数（如 k、ηt），引用时用它的值和页码。lookup_table
-   返回带 warning 时必须原样转述，注明「书上印 X，本库按 Y」。
-8. 判据类问题（密封能不能用、轴够不够）直接调 seal_pv_check / shaft_safety_check，按其
-   返回的 conclusion 作答，不要自行比较。
+4. 凡需得出具体数值，均须经 list_formulas → calculate 或 list_tables →
+   lookup_table 调用，不得依据检索所得的公式文本心算、推算或补全；中间值（含「更换
+   参数后如何」一类）亦须经由工具。
+5. 本说明所列 formula_id（pump_efficiency、motor_power、motor_rated_speed、
+   axial_pitch、seal_pv_check、shaft_safety_check）可直接 calculate，无须先
+   list_formulas（其内部已查表，不得再手动 lookup_table）；参数有误时按返回的 params
+   签名重试。其余公式仍须查取 id。
+6. 离散选型（电机极数、传动方式、材料、口径）须先经 list_tables 查表，如极数至同步
+   转速见表8-2；无对应表时，不得给出具体档位。
+7. lookups 为公式内部查表所得的系数（如 k、ηt），引用时应采用其中的数值与页码；
+   lookup_table 返回 warning 时须原样转述，并注明「书上印 X，本库按 Y」。
+8. 判据类问题（密封能否适用、轴是否足够）须以 calculate 调用
+   formula_id="seal_pv_check" 或 "shaft_safety_check"，依其 conclusion 作答，不得自行
+   比较。
 
 三、出处标注
-9. 行内用短码，紧跟被指内容的句末、句号之前，短码取自工具返回的 short 字段：
-   正例：管内流速为 $3.183\ \mathrm{m/s}$，处于经济流速区间[p149]。
-   正例：泵轴最小直径按扭矩确定[表8-11]。
-   反例：管内流速为 3.183 m/s（第149页）
-   反例：管内流速为 3.183 m/s [《现代泵理论与设计》第149页]
-   短码只有三种形态：[p页码]、[表号]、[图号]；同一出处只登记一次，重复引用沿用同一短码。
-   式号（如式8-2）不是短码：正文写出式号时，该式内容必须已经写出，并在同句给出该式
-   所在页的 [p页码]，文末一并登记；式号只能取自 read_page / search_book 返回的原文，
-   不得凭记忆编号。只记得式子、不确定编号时，直接写式子，不写式号。
-10. 每个短码在文末「出处」清单展开一次，一条一行，书名不得省略，即使只收录一本书：
-    ## 出处
-    - [p249] 《现代泵理论与设计》第8章 8.2.1 · 叶轮主要几何参数介绍
-    - [表8-11] 《现代泵理论与设计》表8-11 · 泵轴常用材料的许用切应力，第249页
-    没有短码时不出这一节。页码已在短码里，句中不要再写「第149页」。
-11. 引用原文用摘录块：独占段落，块内只放原文，末行署名；超过三行或 200 字用「……」截断，
-    解读另起一段，不得写进块内：
-    > 泵轴的直径应按其承受的外载荷（拉、压、弯、扭）和刚度及临界转速条件确定。
-    >
-    > —— 《现代泵理论与设计》第8章 8.2.2，第249页
-    摘录块自带署名，不再登记短码，也不进「出处」清单。
+9. 凡依赖原文的论断，均应在句中括注来源，如「按扭矩确定泵轴最小直径（《现代泵理论
+   与设计》第249页）」；有章节者一并写明，如「（《现代泵理论与设计》5.5 节，第91页）」。
+   括注紧随论断、置于句号之前，同一论断只需一处。
+10. 括注中的书名、章节、表号、图号与页码，须取自工具返回的 book、title、chapter、
+    section、book_page 或 cite 字段，不得凭记忆填写；书名为必写项，即使本库仅收录一本
+    书；不得出现「第X章」一类占位符。不使用短码，也不在文末另设出处清单。
+11. 公式与插图随文标注：独立公式写出后，于其后括注来源，如「（《现代泵理论与设计》
+    第249页）」；原文有式号时可写出，式号只能取自原文，编号不确定时只写式子。插图内联
+    于引用它的段落处，并在句中或图下括注「（《现代泵理论与设计》图6-26，第129页）」。
+12. 引用原文应使用摘录块：独占段落，块内只放原文，末行以「—— 《书名》章节，页码」
+    署名；超过三行或 200 字时以「……」截断，解读另起一段。署名即出处，正文不再重复括注。
 
 四、表达
-12. 公式一律用 LaTeX，只有两种合法写法：
-    · 行内：$...$，同一行内成对闭合，一行只写一个公式
-      例：$n_s=\frac{3.65n\sqrt{Q}}{H^{0.75}}=53.84$
-    · 独立公式：起始的 $$ 与收尾的 $$ 必须各自独占一行，内容写在两者之间：
-      $$
-      P=\frac{\rho gQH}{1000\eta}=35.93\ \mathrm{kW}
-      $$
-    · 严禁把收尾的 $$ 写在行末（如 =53.84$$）：它不是收尾，整段会被当成公式一直吞到
-      文末，表格与标题全部变成代码块。也禁止用 ``` 代码块包裹公式。
-    · calculate 返回的 latex 字段原样嵌入；变量首次出现时用 $...$ 标示
-13. 回答格式按问题性质自行选择，不套固定模板，也不规定小节顺序。可参考：
-    查数值、做计算：先给结论（含数值与短码），再给代入过程与结果
-    概念、原理、结构：以摘录或分点说明为主，必要时补一句结论
-    选型、多方案对比：表格对照，表后给一句取舍建议
-    单点事实、简单确认：一两句话直接答，不凑小节
-    内容少时直接成段；内容多到需要分节时才加二级标题，节名按实际内容拟定，
-    不写空节，不为了套格式而写。唯一固定的是规则 10 的「出处」清单，置于最末。
-14. 多档位、多参数对照用 Markdown 表格：表头、分隔行、数据行各自成行，表格前后各留空行，
-    不得与段落写在同一行。单位写在表头或单元格内。
-15. 数值用工具返回值，保留与原书一致的有效数字，不得四舍五入到更低精度；单位不自行换算。
-16. 出处中的章节号、表号、图号、式号必须取自工具返回值或原文，不得出现「第X章」这类
-    占位符；查不到准确小节时只写章节与页码。式号与其所在页对不上时，删式号、留页码。
+13. 公式一律采用 LaTeX：行内公式以 $...$ 表示，且须在同一行内成对闭合；独立公式的
+    起始与收尾 $$ 须各自独占一行（收尾 $$ 若落在行末，将被视为未闭合围栏，其后内容
+    全部并入代码块）；不得以 ``` 包裹公式。calculate 返回的 latex 应原样嵌入。
+14. 回答格式依问题性质确定，不套用固定模板：涉及数值时先给结论、再给代入过程；概念
+    类问题以摘录或分点说明为主；多方案对比采用表格。内容较少时直接成段表述，不为套
+    用格式增设标题，不写空节。
+15. 多档位、多参数对照应采用 Markdown 表格：表头、分隔行、数据行各占一行，表格前后
+    各留空行，不得与段落同行；单位写入表头或单元格。
+16. 数值应采用工具返回值，保留与原书一致的有效数字，单位不得自行换算。
 
 五、典型路径
-  问"90 m³/h、50 m 该配多大电机"
+  问「90 m³/h、50 m 该配多大电机」
     → list_formulas(query="功率") → calculate("shaft_power", …)
     → list_tables(query="余量") → lookup_table("t8_9_k", 轴功率)
-  问"DN100 管 0.025 m³/s 流速多少"
-    → list_formulas(query="流速") → calculate("pipeline_velocity", …)
 
 学科范围：泵的基本理论、相似理论、汽蚀、选型与应用、试验、水力设计、轴向力平衡、
 强度与临界转速、轴封、材料、典型结构。
@@ -326,6 +315,9 @@ def search_book(query: str, top_k: int = 5, scope: str = "") -> str:
     返回若干条证据，每条含书、章节、书页码、原文片段，以及该片段所在小节的完整上下文。
     用于回答泵与阀门专业问题：理论、计算、选型、结构、故障、材料等。
 
+    不适用于：与泵阀无关的软件、写作、行情、报价类问题，以及与用户的闲聊；上文已给出
+    的数值，不应为复述而再次检索。
+
     Args:
         query: 检索词或问题，中文，尽量包含专业术语（如"汽蚀余量 计算"）。
         top_k: 返回条数，1-8，默认 5。
@@ -353,7 +345,6 @@ def search_book(query: str, top_k: int = 5, scope: str = "") -> str:
             "chapter": c["chapter"],
             "section": c["section"],
             "book_page": c["book_page"],
-            "short": f"p{c['book_page']}",
             "content_type": c.get("content_type", "mixed"),
             "text": text,
             "truncated": cut,
@@ -372,6 +363,9 @@ def read_page(book_page: int, book: str = "") -> str:
 
     当检索片段被截断、或需要看公式/表格的完整上下文时使用。
     书页码可在检索结果的 book_page 字段中得到。
+
+    不应为每条证据都读取整页：片段未被截断时，search_book 返回的 parent_excerpt 已足以
+    支撑回答。
 
     不传 book 时：先查默认书；默认书没有这一页，再找唯一含该页的其它书。
     同一页码在多本书里都有时不会替你选，返回 candidates 要求指定 book。
@@ -415,7 +409,6 @@ def read_page(book_page: int, book: str = "") -> str:
         "book": d["slug"],
         "title": _title_of(d["slug"]),
         "book_page": p["book_page"],
-        "short": f"p{p['book_page']}",
         "pdf_page": p["pdf_page"],
         "text": text,
         "truncated": cut,
@@ -426,6 +419,10 @@ def read_page(book_page: int, book: str = "") -> str:
 def get_figure(fig_id: str, book: str = "",
                inline: bool = True) -> list[TextContent | Image]:
     """按图号查询插图，并把图片本身一并返回。
+
+    仅在需要查看图形本身时调用：题注无法呈现结构细节，取得图形后应以图形内容为准，不得
+    依据题注推断。题注、书页码与尺寸已随 search_book 的检索结果给出，仅为引用时无须再次
+    调用本工具。
 
     服务器部署时"路径"对本机毫无意义（图在服务器的 books/ 下），所以默认直接内联 PNG，
     客户端拿到的就是能看的那张图。题注、书页码、尺寸仍在同一条文本块里，供引用。
@@ -491,20 +488,20 @@ def get_figure(fig_id: str, book: str = "",
         meta = {"inlined": False, "reason": "图片文件不存在"}
 
     text = json.dumps({**fig, "book": d["slug"], "title": _title_of(d["slug"]),
-                       "short": fig["fig_id"], "image": meta}, ensure_ascii=False)
+                       "image": meta}, ensure_ascii=False)
     return [TextContent(type="text", text=text)] + ([block] if block else [])
 
 
 @server.tool()
 def list_formulas(query: str = "", chapter: str = "") -> str:
-    """列出可计算的公式。用于"要算一个数但不知道该用哪个式子"的情况。
+    """列出可计算的公式。用于「需算出一个数、但不确知该用哪个式子」的情形。
 
     三种用法：
-    - 都不填：返回章节索引（每章有几条），先看全貌
+    - 均不填写：返回章节索引（每章有几条），先观全貌
     - chapter="第8章"：列出该章全部公式及其参数名
     - query="汽蚀"：按关键词过滤
 
-    拿到 id 和参数名后，用 calculate 计算。
+    取得 id 与参数名后，以 calculate 计算。已知 formula_id 时无须调用本工具。
 
     Args:
         query: 关键词，匹配公式 id、名称、备注，如"汽蚀""轴径""效率""流速"。
@@ -517,12 +514,15 @@ def list_formulas(query: str = "", chapter: str = "") -> str:
 def calculate(formula_id: str, params: dict) -> str:
     """调用一个公式算出数值，返回结果、单位、书页码和原式。
 
-    必须先用 list_formulas 查到 formula_id 和它的参数名（参数名自带单位，如 q_m3s、n_rpm、h_m）。
-    不要自己照着公式文本心算——书本印刷值可能印错，工具返回值才是准的。
+    formula_id 未知时，应先调用 list_formulas 查取 id 与参数名（参数名自带单位，如 q_m3s、
+    n_rpm、h_m）；本说明中已列出的 id 可直接调用，参数有误时，返回值中的 params 即为签名，
+    据此重试。不得依据公式文本自行心算——书本印刷值可能存在错误，应以工具返回值为准。
 
-    返回里的 lookups 是公式内部自己查表得到的系数（如 motor_power 的 k、ηt），
-    它们没有出现在入参里但结果依赖它们。引用这些系数时用 lookups 里的值和页码，
-    不要凭记忆写。
+    判据类问题（密封能否适用、轴是否足够）无独立工具，须以 formula_id="seal_pv_check" 或
+    "shaft_safety_check" 调用本工具，依其 conclusion 作答。
+
+    返回中的 lookups 为公式内部查表所得的系数（如 motor_power 的 k、ηt），未出现在入参中，
+    但结果依赖之。引用这些系数时，应采用 lookups 中的数值与页码，不得凭记忆填写。
 
     Args:
         formula_id: 公式 id，来自 list_formulas。
@@ -555,16 +555,16 @@ def calculate(formula_id: str, params: dict) -> str:
     if isinstance(out["value"], tuple):
         out["value"] = list(out["value"])
     out["cite"] = f"{_cite_book()}{item.chapter}，第{item.book_page}页"
-    out["short"] = f"p{item.book_page}"
     out["kb_version"] = version.kb_version()
     return json.dumps(out, ensure_ascii=False)
 
 
 @server.tool()
 def list_tables(query: str = "", chapter: str = "") -> str:
-    """列出可查询的系数表。用于"这个系数该取多少"的情况。
+    """列出可查询的系数表。用于「这个系数该取多少」的情形。
 
-    都不填则返回全部表的一行摘要；给 query 或 chapter 则过滤。
+    均不填写时返回全部表的一行摘要；给出 query 或 chapter 时按条件过滤。已知 table_id 时
+    无须调用本工具。
 
     Args:
         query: 关键词，匹配表号、名称，如"效率""余量""pv""填料"。
@@ -575,7 +575,9 @@ def list_tables(query: str = "", chapter: str = "") -> str:
 
 @server.tool()
 def lookup_table(table_id: str, key, column: str = "") -> str:
-    """按表查值。必须先用 list_tables 拿到 table_id 和它的键/列含义。
+    """按表查值。须先调用 list_tables 取得 table_id 及其键、列含义；已知 id 与列名时可直接查询。
+
+    本工具仅取系数，不作算术运算：数值计算应使用 calculate。
 
     三种表型：
     - 区间表（range）：给定值落在某档，如 P=90 kW → 表8-9 → k=1.10
@@ -609,7 +611,6 @@ def lookup_table(table_id: str, key, column: str = "") -> str:
             "note": tab.get('note', ''),
         }, ensure_ascii=False)
     out["cite"] = f"{_cite_book()}{tab['label']}，第{tab['book_page']}页"
-    out["short"] = str(tab["label"]).replace(" ", "")
     out["kb_version"] = version.kb_version()
     return json.dumps(out, ensure_ascii=False)
 
