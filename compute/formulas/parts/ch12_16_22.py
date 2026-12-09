@@ -471,7 +471,7 @@ FUNCS = [
         name='密封端面平均线速度 v',
         chapter='第22章',
         book_page=692,
-        latex=r'v=\frac{\pi n(d_1+d_2)/2}{60}',
+        latex=r'v=\frac{\pi n(d_1+d_2)/2}{60\times10^{3}}',
         ret_unit='m/s',
         validity='n r/min，d1、d2 为端面内/外径 mm；返回平均直径处速度',
         note=('p692 例①：π×2960×0.062/60 = 9.61，书印 9.6；p693 例②：π×2960×0.0729/60 = 11.30，书印 11.3；'

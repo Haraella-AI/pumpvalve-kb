@@ -4,7 +4,8 @@
 #   docker compose up -d --build
 #
 # 默认全装（向量 + BM25）。只要 BM25 时：
-#   docker compose build --build-arg TIER=light
+#   TIER=light docker compose up -d --build
+# （TIER 同时决定 build arg 与镜像 tag，避免 light 镜像被打成 -full）
 #
 # 端口只绑 127.0.0.1：对外由 Caddy/Nginx 终结 TLS，不要把 8848 直接暴露到公网。
 services:
@@ -13,10 +14,11 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       args:
-        TIER: full
-    image: pumpvalve-kb:1.8.0-full
+        TIER: ${TIER:-full}
+    image: pumpvalve-kb:1.8.0-${TIER:-full}
     container_name: pump-kb
-    restart: unless-stopped
+    # fail closed 时进程 exit 2：限制重试次数，避免配置错误变成无限重启
+    restart: on-failure:5
     env_file: .env
     ports:
       - "127.0.0.1:8848:8848"

@@ -7,6 +7,9 @@
 Description=pumpvalve-kb MCP server (streamable-http)
 After=network-online.target
 Wants=network-online.target
+# preflight 失败会退出 2；没有上限时 systemd 会每 3 秒重启一次，把日志刷满
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple

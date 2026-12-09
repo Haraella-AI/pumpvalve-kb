@@ -1,5 +1,9 @@
 # 建库管线（在 GPU 工作站用）：表格解析、裁图、PDF 渲染。
+# 管线本身还依赖 light 档（numpy / jieba / rank_bm25 / yaml），一并装，
+# 否则 bootstrap 之后的自检会在“缺 mcp/numpy”上失败。
 # MinerU 不在此列——它自带一套 torch 与模型，按 pipeline/README 单独装。
+-r light.txt
+
 lxml==6.2.1
 pypdf==7.2.0
 pillow==13.0.0

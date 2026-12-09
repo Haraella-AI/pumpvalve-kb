@@ -6,8 +6,10 @@
     python tests/test_http.py
 
 本机自测：
-    python -m server.pump.server --http --port 8899 --token dev
-    $env:PUMP_KB_URL='http://127.0.0.1:8899/mcp'; $env:PUMP_KB_TOKEN='dev'
+    $env:PUMP_KB_TOKEN='dev'
+    python -m server.pump.server --http --port 8899
+    $env:PUMP_KB_URL='http://127.0.0.1:8899/mcp'
+    python tests/test_http.py
 """
 import asyncio
 import base64
@@ -52,7 +54,8 @@ async def main() -> int:
         # 这是联调脚本，没起服务是常态：给一句人话，别甩 urlopen 的堆栈
         print(f"连不上 {base()}/healthz：{e}", file=sys.stderr)
         print("先起服务，或设 PUMP_KB_URL / PUMP_KB_TOKEN。本机自测：", file=sys.stderr)
-        print("  python -m server.pump.server --http --port 8899 --token dev", file=sys.stderr)
+        print("  $env:PUMP_KB_TOKEN='dev'")
+        print("  python -m server.pump.server --http --port 8899")
         print("  $env:PUMP_KB_URL='http://127.0.0.1:8899/mcp'; "
               "$env:PUMP_KB_TOKEN='dev'; python tests/test_http.py", file=sys.stderr)
         return 2

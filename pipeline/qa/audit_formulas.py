@@ -25,8 +25,11 @@ from pipeline.common import book_from_argv  # noqa: E402
 from server.common import paths  # noqa: E402
 
 B = book_from_argv()
-pages = {json.loads(l)['book_page']: (json.loads(l).get('text') or '')
-         for l in open(paths.pages_path(B.slug), encoding='utf-8')}
+pages = {}
+with open(paths.pages_path(B.slug), encoding='utf-8') as f:
+    for line in f:
+        p = json.loads(line)
+        pages[p['book_page']] = p.get('text') or ''
 
 
 def norm(s: str) -> str:

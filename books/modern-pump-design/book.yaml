@@ -14,7 +14,7 @@ applies_to: [pump]               # 只给泵服务用；阀服务需要时再显
 
 # 建库参数（pipeline 用）
 book_id: pump-guan-2011          # 写进 chunk_id，改了会断掉所有引用
-page_offset: 12                  # 印刷页码 = PDF 页序 + 12
+page_offset: 12                  # 印刷页码 = PDF 页序 − 12（PDF 前 12 页是封面/版权/目录）
 
 # 原件（books/modern-pump-design/source/ 不进 git）
 source:

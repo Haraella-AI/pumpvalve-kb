@@ -1,6 +1,6 @@
 # data/ —— 构建产物（不进版本库）
 
-由 `pipeline/` 生成，`.gitignore` 已忽略子目录，**唯一的例外是本说明**。
+由 `pipeline/` 生成，`.gitignore` 已忽略 `data/index/*` 下的产物，**只保留本说明与 `data/index/.gitkeep`**（让 Docker 的空目录 COPY 不会失败）。
 换机器或新克隆后这里为空是正常的，重跑 pipeline 即可恢复。
 
 | 子目录 | 内容 | 重建方式 |
@@ -27,13 +27,14 @@ Linux、容器里都能用。运行时按这个顺序找模型：
 服务每次 `calculate` / `lookup_table` 都回传 `kb_version`，形如 `1.8.0+d-1a2b3c4d5e`：
 
 - 前半是服务/代码版本（`server/common/version.py` 的 `SERVICE_VERSION`）；
-- 后半是**数据内容哈希**：`chunks.jsonl`、`sections.jsonl`、`tables.json`、`table_checks.json`
-  与 `compute/formulas/**/*.py` 的内容 SHA-256 前 10 位。
+- 后半是**数据内容哈希**：`book.yaml`、`pages.jsonl`、`chunks.jsonl`、`sections.jsonl`、
+  `figures.jsonl`、`tables.json`、`table_checks.json` 与 `compute/formulas/**/*.py`
+  的内容 SHA-256 前 10 位。
 
 用内容哈希而不是时间戳，是因为同样的数据在任何机器上都会算出同一个值——这样才能拿来比对。
 同一进程内只算一次（约 25 ms），之后走缓存。
 
-`data/index/manifest.json` 若存在且含 `data_version`，优先采用它（发布包可以钉一个可读版本号），
+`data/index/<slug>/manifest.json` 若存在且含 `data_version`，优先采用它（发布包可以钉一个可读版本号），
 不存在就现算。manifest 目前还没有生成脚本，`release/` 是空的。
 
 ## 为什么值得保留这个字段

@@ -42,17 +42,20 @@
 ```bash
 cd /opt/pumpvalve-kb/deploy
 cp .env.example .env
-python3 -c "import secrets;print(secrets.token_urlsafe(32))"   # 生成 token 填进 .env
+python3 -c "import secrets;print(secrets.token_urlsafe(32))"   # 把输出填进 .env 的 PUMP_KB_TOKEN
 docker compose up -d --build
 docker compose ps
 curl -s http://127.0.0.1:8848/healthz
 ```
 
+`.env.example` 的 token 默认留空。监听 `0.0.0.0` 时若 token 为空、过短或是占位值，进程会直接退出（fail closed），
+所以没填 token 的容器起不来是预期行为，不是故障。
+
 端口刻意只绑 `127.0.0.1`，公网访问一律走反向代理。
 
-> **镜像靠 `COPY data/index` 把索引带进去，构建上下文里必须有这个目录。** 从 git clone 出来的
-> 仓库没有它（构建产物，`.gitignore` 里），不先建一次的话 `docker build` 会直接失败：
-> `python -m pipeline.run --stages index --bm25-only`。
+> **镜像靠 `COPY data/index` 把索引带进去。** 仓库里放了一个 `.gitkeep` 占位，所以空目录也能构建；
+> 但真正跑起来仍需要索引（构建产物，`.gitignore` 里），否则 preflight 会报 `index:bm25 缺失` 并退出。
+> 先建一次：`python -m pipeline.run --stages index --bm25-only`。
 
 ### 预热模型（可选，推荐）
 
@@ -72,7 +75,7 @@ docker compose run --rm pump-kb python -c \
 ### 只要 BM25 时
 
 ```bash
-docker compose build --build-arg TIER=light
+TIER=light docker compose up -d --build
 ```
 
 内存可降到 512 MB，镜像小 3 GB，代价是语义检索降级为纯词法（召回 93%，`top_k=8` 时 100%）。
@@ -108,9 +111,12 @@ sudo -u pumpkb env HF_HOME=/opt/pumpvalve-kb/data/work/hf \
 
 ```bash
 sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
-sudo sed -i "s/{$PUMP_KB_DOMAIN}/pump.example.com/" /etc/caddy/Caddyfile
+sudo mkdir -p /var/log/caddy && sudo chown caddy:caddy /var/log/caddy
+sudo sed -i 's/{$PUMP_KB_DOMAIN}/pump.example.com/' /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
+（`Caddyfile` 里的 `{$PUMP_KB_DOMAIN}` 也可以不改，直接给 Caddy 进程设同名环境变量；
+`sed` 用单引号，避免 shell 先把 `{$PUMP_KB_DOMAIN}` 展开成空串。）
 
 **只有 IP**（本仓库现在这台就是这个形态）：用 `deploy/Caddyfile.ip`，Caddy 内部 CA 签一张
 IP 证书。客户端必须信任该 CA，否则握手报 `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`：

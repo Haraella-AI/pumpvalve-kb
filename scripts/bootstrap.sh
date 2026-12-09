@@ -63,13 +63,24 @@ if [ -n "$UV" ]; then
   "$UV" pip install --python "$VPY" -r "$REQ" "${TORCH_ARGS[@]}"
 else
   "$VPY" -m pip install --upgrade pip --quiet
-  "$VPY" -m pip install -r "$REQ" --extra-index-url https://download.pytorch.org/whl/cpu
+  # --extra-index-url 不改变 pip 的择优规则，full/dev 仍可能装上 PyPI 的 CUDA 版；
+  # 与 Dockerfile 一样先把 CPU torch 单独装好，再装其余依赖。
+  case "$TIER" in
+    full|dev)
+      TORCH_VER="$(sed -n 's/^torch==//p' "$ROOT/requirements/full.txt" | head -n 1)"
+      if [ -n "$TORCH_VER" ]; then
+        "$VPY" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==$TORCH_VER" \
+          || echo "!! CPU 轮子不可用，回退 PyPI（会带 CUDA 依赖）"
+      fi
+      ;;
+  esac
+  "$VPY" -m pip install -r "$REQ"
 fi
 
 cat > "$VENV/bootstrap.json" <<JSON
 {
   "tier": "$TIER",
-  "created": "$(date -Iseconds)",
+  "created": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
   "uv": "${UV:-}",
   "requirements": "requirements/$TIER.txt"
 }
@@ -77,7 +88,8 @@ JSON
 
 # ---- 索引：data/index 是构建产物，不进版本库；clone 下来的仓库里没有它 ----
 # 不建的话服务能起来，但第一次检索就抛“缺索引”。BM25 用 CPU、约 4 秒，轻装也必须建。
-if ! ls "$ROOT"/data/index/*/bm25.pkl >/dev/null 2>&1 \
+if ! ls "$ROOT"/data/index/bm25.pkl >/dev/null 2>&1 \
+   && ! ls "$ROOT"/data/index/*/bm25.pkl >/dev/null 2>&1 \
    && ls "$ROOT"/books/*/chunks/chunks.jsonl >/dev/null 2>&1; then
   echo "未找到索引，先建词法索引（BM25，约 4 秒）…"
   ( cd "$ROOT" && "$VPY" -m pipeline.run --stages index --bm25-only ) || fail "建索引失败"

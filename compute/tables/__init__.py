@@ -17,7 +17,7 @@
     lookup('t8_3_eff_single', 45)             -> 74.35 (线性插值)
     efficiency(90, 150, 'multi')              -> 72.3   (Q=90, n_s=150 多级清水泵)
 
-    python tables.py --selftest
+    python -m compute.tables --selftest
 """
 from __future__ import annotations
 
@@ -81,9 +81,30 @@ def _col_index(t: dict, column) -> int:
     if isinstance(column, int):
         return column
     for i, c in enumerate(t['cols']):
-        if c['name'] == column or c['name'].startswith(column):
+        if c['name'] == column:
             return i
+    # 只有前缀唯一时才接受："单级" 同时命中"单级流速/单级流量"，不能替调用方选
+    pref = [i for i, c in enumerate(t['cols']) if c['name'].startswith(column)]
+    if len(pref) == 1:
+        return pref[0]
+    if len(pref) > 1:
+        raise KeyError(f"{t['label']} 的列名 {column!r} 不唯一，候选："
+                       f"{[t['cols'][i]['name'] for i in pref]}")
     raise KeyError(f"{t['label']} 无列 {column!r}，可选：{[c['name'] for c in t['cols']]}")
+
+
+def _segments(xs: list) -> list[list[int]]:
+    """按大间隔把键序列切成连续段（空档=两条独立曲线拼在一张表里）。
+
+    判据与 ``_invariants`` 一致：相邻键的比值超过 1.6 视为断点。
+    插值只能发生在段内，跨段插值会把两段之间的空档算成一条直线。
+    """
+    segs: list[list[int]] = [[0]]
+    for i in range(len(xs) - 1):
+        if xs[i + 1] > xs[i] * 1.6:
+            segs.append([])
+        segs[-1].append(i + 1)
+    return segs
 
 
 def _wrap(t: dict, ci: int, value) -> dict:
@@ -121,6 +142,13 @@ def _do_lookup(table_id: str, key, column=None) -> dict:
             return _wrap(t, ci, ys[xs.index(key)])
         for j in range(len(xs) - 1):
             if xs[j] < key < xs[j + 1]:
+                # 跨段（空档）不能插值：110 与 220 之间是"不修正"平段，
+                # 按直线连过去会把 210.1 算成 0.327（正确应≈0.003）。
+                same_seg = any(j in seg and j + 1 in seg for seg in _segments(xs))
+                if not same_seg:
+                    raise ValueError(
+                        f"{t['label']} 的 {t['key']['name']} 在 {xs[j]}~{xs[j + 1]} 之间是"
+                        f"空档（不适用段），不能跨段插值；请落在表内的连续段上。")
                 f = (key - xs[j]) / (xs[j + 1] - xs[j])
                 return _wrap(t, ci, round(ys[j] + f * (ys[j + 1] - ys[j]), 4))
         raise AssertionError('unreachable')
@@ -128,7 +156,8 @@ def _do_lookup(table_id: str, key, column=None) -> dict:
     if kind == 'range':
         for (lo, hi), row in zip(t['ranges'], t['data']):
             upper_ok = (hi is None) or (key <= hi)
-            lower_ok = (lo is None or lo == 0) or (key > lo)  # 区间含上界
+            # 区间含上界；lo==0 表示"从 0 起"，但仍要拒绝负值
+            lower_ok = (lo is None) or (key > lo) or (lo == 0 and key >= 0)
             if lower_ok and upper_ok:
                 return _wrap(t, ci, row[ci])
         raise ValueError(f"{t['label']} 未覆盖 {t['key']['name']}={key}")
@@ -166,11 +195,14 @@ def efficiency(q_m3h: float, ns: float, kind: str = 'single') -> dict:
     if kind not in _EFF:
         raise KeyError(f'kind 只支持 {list(_EFF)}，收到 {kind!r}')
     eff_tid, deta_tid, (qlo, qhi) = _EFF[kind]
+    if not (qlo <= q_m3h <= qhi):
+        raise ValueError(f'{kind} 的 Q 只覆盖 [{qlo:g}, {qhi:g}] m³/h，收到 {q_m3h:g}')
 
     base = lookup(eff_tid, q_m3h)['value']
 
     if _NS_REF[0] <= ns <= _NS_REF[1]:
         delta = 0.0
+        used_deta = False
         delta_src = f'n_s={ns:g} 落在 120~210 基准段，不修正'
     else:
         if deta_tid is None:
@@ -179,6 +211,7 @@ def efficiency(q_m3h: float, ns: float, kind: str = 'single') -> dict:
             delta = lookup(deta_tid, ns)['value']
         except ValueError as e:
             raise ValueError(f'比转速超出本表适用范围：{e}') from None
+        used_deta = True
         delta_src = f"按 {TABLES[deta_tid]['label']}（p{TABLES[deta_tid]['book_page']}）取 Δη={delta}"
 
     return {
@@ -187,7 +220,8 @@ def efficiency(q_m3h: float, ns: float, kind: str = 'single') -> dict:
         'pump_kind': kind, 'Q': q_m3h, 'ns': ns,
         'source': f"{TABLES[eff_tid]['label']}(p{TABLES[eff_tid]['book_page']}) "
                   f"查得 {base}%，{delta_src}",
-        'book_pages': [TABLES[eff_tid]['book_page']] + ([TABLES[deta_tid]['book_page']] if deta_tid and delta else []),
+        'book_pages': [TABLES[eff_tid]['book_page']]
+                      + ([TABLES[deta_tid]['book_page']] if used_deta else []),
     }
 
 
@@ -205,7 +239,8 @@ def render(table_id: str, max_rows: int = 40) -> str:
             elif lo in (None, 0):
                 keys.append(f'≤{hi:g}')
             else:
-                keys.append(f'{lo:g}~{hi:g}')
+                # 区间含上界、不含下界（书上写 ">20~30"）
+                keys.append(f'>{lo:g}~{hi:g}')
     else:
         keys = [str(x) for x in t['xs']]
     for k, row in list(zip(keys, t['data']))[:max_rows]:
@@ -230,6 +265,10 @@ CHECKS = [
     # 表8-7 OCR 粘连处
     ('t8_7_eff_deepwell', 1000, None, 80.5),
     ('t8_7_eff_deepwell', 1500, None, 81.0),
+    ('t8_7_deta', 250, None, 1.0),
+    # 表8-5 / 表8-8 上泵：此前只有映射表引用，没有任何断言
+    ('t8_5_eff_oil', 90, None, 72.5),
+    ('t8_8_eff_sub_upper', 100, None, 74.5),
     # 表8-6 修正值
     ('t8_6_deta_low', 20, None, 32),
     ('t8_6_deta_low', 100, None, 1.0),
@@ -258,6 +297,9 @@ EFF_CHECKS = [
     (50, 100, 'multi', 68.9 - 1.0),
     (200, 300, 'multi', 76.9 - 3.0),
     (100, 320, 'sub_lower', 78.5 - 4.0),
+    (100, 115, 'sub_lower', 78.5 - 0.3),   # 表8-8 修正值在 110→120 的段内插值
+    (90, 150, 'oil', 72.5),
+    (100, 150, 'sub_upper', 74.5),
     (45, 150, 'single', 74.35),          # 插值后不再修正
     (5000, 150, 'sub_lower', None),      # Q 超表范围，应拒绝
     (90, 15, 'single', None),            # n_s 低于 20，无修正值可查，应拒绝
@@ -267,29 +309,28 @@ EFF_CHECKS = [
 def _invariants() -> list[str]:
     """结构不变量：抓 OCR 掉格、错位、非单调。
 
-    注意 t8_8_deta 的 n_s 序列在 110→220 之间有空档（120~210 不修正段），
+    所有表型都要校验“键数与行数相等、每行宽度等于列数”；插值表再校验键严格
+    递增与段内单调。注意 t8_8_deta 的 n_s 序列在 120→210 之间有空档（不修正段），
     是两条分支拼在一张表里，单调性只在各自连续段内成立。
     """
     bad = []
     for tid, t in TABLES.items():
+        n = len(t.get('xs') or t.get('ranges') or [])
+        if n != len(t['data']):
+            bad.append(f'{tid}: 键数 {n} 与行数 {len(t["data"])} 不等')
+        width = len(t['cols'])
+        for i, row in enumerate(t['data']):
+            if len(row) != width:
+                bad.append(f'{tid}: 第 {i + 1} 行宽度 {len(row)} ≠ 列数 {width}')
+                break
         if t['kind'] != 'interp':
             continue
         xs = t['xs']
         if any(xs[i] >= xs[i + 1] for i in range(len(xs) - 1)):
             bad.append(f'{tid}: 键值非严格递增')
-        if len(xs) != len(t['data']):
-            bad.append(f'{tid}: 键数与行数不等')
-        ys = [r[0] for r in t['data'] if r[0] is not None]
-        # 按大间隔切段
-        segs, cur = [], [0]
-        for i in range(len(xs) - 1):
-            if xs[i + 1] > xs[i] * 1.6:
-                segs.append(cur)
-                cur = []
-            cur.append(i + 1)
-        segs.append(cur)
-        for seg in segs:
-            if len(seg) < 3:
+        ys = [row[0] for row in t['data']]
+        for seg in _segments(xs):
+            if len(seg) < 3 or any(ys[i] is None for i in seg):
                 continue
             v = [ys[i] for i in seg]
             inc = all(v[i] <= v[i + 1] for i in range(len(v) - 1))

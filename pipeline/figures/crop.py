@@ -129,8 +129,8 @@ def main():
         print("p%-4d 图块=%d 累计=%d" % (pdf_page, len(blocks), len(records)))
 
     suffix = "figures.jsonl" if "--all" in sys.argv else "figures_test.jsonl"
-    out = os.path.join(W, "kb", suffix)
-    with open(out, "w", encoding="utf-8") as f:
+    out = os.path.join(FIGDIR, suffix)
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
         for r in records:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 

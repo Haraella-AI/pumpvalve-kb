@@ -60,11 +60,16 @@ python -m pipeline.run --stages figures --pages 141,230
 | tables + curate | `tables_raw.json` 446 张、`tables.json` 54 张、`table_checks.json` | SHA256 相同 |
 | index（`--bm25-only`） | `bm25.pkl` 1,851 篇 | tokens 与分数完全一致 |
 
+2026-12-09 修复了节号重号（`3.6.2` 与 `3.6.2.1` 会被 OCR 识别成同一个号），
+`struct` 的文本与块数不变，但 41 个子块的父节 id、9 个重号的 `chunk_id` 按 `~n`
+后缀重新编号；`tables` 给表8-8 的修正值补了 120/210 两个锚点并新增 6 条断言；
+`index` 的分词统一小写。这些都是有意的数据变更，SHA256 不再与旧产物相同。
+
 `parse` 与 `figures` 需要 GPU / PDF 渲染，只做了入口装配检查（路径解析正确），未重跑。
 
 ## 注意
 
-- `full.json` 在 `data/work/<slug>/mineru/`，207 MB，**不进 git**；丢了要重跑 OCR。
+- `full.json` 在 `data/work/<slug>/mineru/`，约 8 MB（不含 base64 图片），**不进 git**；丢了要重跑 OCR。
 - `tables/parts/*.py` 是 54 张表的**源码**，`tables.json` 由它生成。改表要改 parts，不要改 json。
 - `build_tables.py` 里还留着泵书第 8 章的表内联定义（它是这本书的录入脚本，不是通用工具）；
   将来第二本书的表格应放进 `parts/`，而不是往这个文件里堆。

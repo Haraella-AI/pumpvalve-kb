@@ -6,7 +6,8 @@
 --------
 1. 每个函数 = 书上一处公式，携带 书页码 / 原式 / 适用范围 / 单位约定。
 2. 参数名自带单位（q_m3s、n_rpm、h_m），杜绝单位串用。
-3. 每个函数都附书上原例题的印刷数值作回归用例，`--selftest` 可自证与书一致。
+3. 每个函数尽量附书上原例题的印刷数值作回归用例；书上没有算例的用 derived
+   （自洽校核）标注，`--selftest` 可自证与书一致。
 
 为什么不用模型心算：书上印刷的公式片段会被 OCR 损伤。例：p90 "本书作者统计"
 一栏原式指数是 4/3（1/0.75），OCR 丢掉了分母，块变成 (...)^4。
@@ -128,7 +129,19 @@ def type_number(ns_cn: float) -> float:
     return 0.0051759 * ns_cn
 
 
-_NS_FACTOR = {"cn": 1.0, "us": 14.16, "uk": 12.89, "jp": 2.12, "de": 1 / 3.65}
+_NS_CODES = ("cn", "us", "uk", "jp", "de")
+# 表4-1 的 de 列印 0.274（3.65 的倒数四舍五入），公式给的是精确的 3.65 倍。
+# 这里保留精确值，其余四国一律查表，避免同一组系数在代码与表里各写两份。
+_NS_DE = 1 / 3.65
+
+
+def _ns_factor(code: str) -> float:
+    code = str(code).strip().lower()
+    if code == "de":
+        return _NS_DE
+    if code not in _NS_CODES:
+        raise ValueError(f"国别代号只支持 {list(_NS_CODES)}，收到 {code!r}")
+    return _lookup("t4_1_ns", code)["value"]
 
 
 @formula(
@@ -149,10 +162,7 @@ _NS_FACTOR = {"cn": 1.0, "us": 14.16, "uk": 12.89, "jp": 2.12, "de": 1 / 3.65}
 )
 def ns_convert(value: float, frm: str, to: str) -> float:
     # 表4-1 的系数是"该国的 n_s 相对于中国 n_s 的倍率"，故先归一到 cn 再折算到 to
-    try:
-        return value * _NS_FACTOR[to] / _NS_FACTOR[frm]
-    except KeyError as e:
-        raise ValueError(f"国别代号只支持 {list(_NS_FACTOR)}，收到 {e}") from None
+    return value * _ns_factor(to) / _ns_factor(frm)
 
 
 # ---------------------------------------------------------------- 汽蚀
@@ -495,7 +505,7 @@ def _load_parts() -> int:
         spec.loader.exec_module(mod)
         for d in getattr(mod, 'FUNCS', []):
             if d['id'] in REGISTRY:
-                raise SystemExit(f"重复公式 id: {d['id']} ({path})")
+                raise RuntimeError(f"重复公式 id: {d['id']} ({path})")
             REGISTRY[d['id']] = Formula(**d)
             # 同时挂到模块上，便于 F.pipeline_velocity(...) 这样直接调用
             if not hasattr(_sys.modules[__name__], d['id']):
@@ -504,7 +514,8 @@ def _load_parts() -> int:
     return n
 
 
-_N_FROM_PARTS = _load_parts()
+# 分片在全部内联公式注册完成之后再装载：否则分片若撞上后注册的 id，
+# 会静默覆盖而不会触发上面的重复检查。
 
 
 # ---------------------------------------------------------------- 选型（绑表）
@@ -626,12 +637,19 @@ def shaft_safety_check(sigma_s_mpa: float, sigma_d_mpa: float, sigma_ratio: floa
                        section: str, steel: str = "合金钢") -> dict:
     t = _tables()
     rows = t.TABLES["t21_3_allow_safety"]["xs"]
-    keys = [k for k in rows if str(k).startswith(steel)] or list(rows)
+    keys = [k for k in rows if str(k).startswith(steel)]
+    if not keys:
+        raise ValueError(f"表21-3 无材料档 {steel!r}，可选：{[str(k).split()[0] for k in rows]}")
+
     def num(k):
         try:
             return float(str(k).split()[-1])
         except ValueError:
-            return 0.0
+            return None
+
+    keys = [k for k in keys if num(k) is not None]
+    if not keys:
+        raise ValueError(f"表21-3 的材料档 {steel!r} 无法解析 σs/σ-1，数据有问题")
     key = min(keys, key=lambda k: abs(num(k) - sigma_ratio))
     r = t.lookup("t21_3_allow_safety", key, section)
     allow = r["value"]
@@ -648,9 +666,16 @@ def shaft_safety_check(sigma_s_mpa: float, sigma_d_mpa: float, sigma_ratio: floa
     }
 
 
+# ---------------------------------------------------------------- 分片装载
+# 放在所有内联公式之后：重复 id 检查才能覆盖整个注册表。
+_N_FROM_PARTS = _load_parts()
+
+
 # ---------------------------------------------------------------- 自检
 def _close(got, want, rtol=0.005) -> bool:
     if isinstance(want, (list, tuple)):
+        if not isinstance(got, (list, tuple)) or len(got) != len(want):
+            return False
         return all(_close(g, w, rtol) for g, w in zip(got, want))
     return abs(got - want) <= abs(want) * rtol + 1e-9
 

@@ -110,7 +110,7 @@ FUNCS = [
         name='叶轮出口直径 D₂（由扬程）',
         chapter='第10章',
         book_page=372,
-        latex=r'D_2=K_2\frac{\sqrt{2gH}}{n}',
+        latex=r'D_2=10^{3}K_2\frac{\sqrt{2gH}}{n}\ (\mathrm{mm})',
         ret_unit='mm',
         validity='K₂ 无因次（恒扬程泵 16.5~17），H m，n r/min；返回 mm',
         note=('p372 例1：K₂=17、H=140、n=2970 → 300 mm；p374 例2：K₂=16.5、H=42、'

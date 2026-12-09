@@ -42,5 +42,6 @@ EXPOSE 8848
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8848/healthz', timeout=3).status==200 else 1)"
 
-# token 由环境变量 PUMP_KB_TOKEN 注入；未设置时服务拒绝非本机监听（见 server.py）
+# token 由环境变量 PUMP_KB_TOKEN 注入；监听 0.0.0.0 时若 token 为空或过弱，
+# 进程会直接拒绝启动（fail closed，见 server.py 的 main）。
 CMD ["python", "-m", "server.pump.server", "--http", "--host", "0.0.0.0", "--port", "8848"]

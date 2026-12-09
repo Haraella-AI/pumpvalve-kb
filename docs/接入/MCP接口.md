@@ -12,13 +12,13 @@ TLS 由反向代理终结，鉴权在服务进程内完成。服务为只读，�
 
 | 工具 | 入参 | 返回值 |
 |---|---|---|
-| `search_book` | `query`（中文，建议包含专业术语）、`top_k`（1–8，默认 5）、`scope`（学科标签，可省略） | 每条结果含 book、title、chapter、section、book_page、short、text、parent_excerpt |
-| `read_page` | `book_page`（印刷页码）、`book`（书目 slug，可省略） | 该页完整原文（不超过 6,000 字）与书名 |
-| `get_figure` | `fig_id`（如 `图6-26`，兼容 `图6—26`）、`book`、`inline`（默认 `true`） | 图片文件（PNG 内联返回）与题注、书页码、尺寸、bbox |
+| `search_book` | `query`（中文，建议包含专业术语）、`top_k`（1–8，默认 5）、`scope`（学科标签，可省略） | 每条结果含 book、title、chapter、section、book_page、short、text（原子单元边界截断，带 truncated）、parent_excerpt；顶层含 mode（hybrid/bm25）与降级原因 model_note |
+| `read_page` | `book_page`（印刷页码，必须整数）、`book`（书目 slug，可省略） | 该页完整原文（不超过 6,000 字，按原子单元截断）与书名 |
+| `get_figure` | `fig_id`（如 `图6-26`，兼容 `图6—26`/`图 6 - 26`）、`book`、`inline`（默认 `true`） | 图片文件（PNG 内联返回）与题注、书页码、尺寸、bbox；跨书或重复图号返回 candidates，不做子串猜测 |
 
 **书目与 scope。** 书目由 `books/*/book.yaml` 登记，其中 `domains` 字段声明内容所属学科，`applies_to` 字段声明适用的服务。`scope="mechanical"` 在默认书目集合上进一步按学科收窄。无书目匹配时返回 `没有书匹配 scope=...`，不会静默返回空结果。
 
-**书目不在客户端固定。** 新增书籍只需在服务器建库并重启服务，开场白、`/healthz` 的 `books` 字段与 `search_book` 的 `books` 字段会相应更新。
+**书目不在客户端固定。** 新增书籍只需在服务器建库并重启服务，开场白与 `search_book` 的 `books` 字段会相应更新。
 
 **跨书定位。** 省略 `book` 时先查询默认书目，若默认书目不含该项再查找唯一包含该项的书目；两个以上书目同时包含时返回 `candidates`，要求调用方指定 `book`，不做默认选择。
 
@@ -31,7 +31,7 @@ TLS 由反向代理终结，鉴权在服务进程内完成。服务为只读，�
 | `list_tables` | `query`、`chapter`；均不填写时返回 54 张表的摘要 | table_id、表号、名称、书页、键、列 |
 | `lookup_table` | `table_id`、`key`、`column`（多列表必填） | value、unit、book_page、short、note、warning、cite（含书名）、kb_version |
 
-**设置计算工具的原因。** 原书存在印刷错误，模型对检索所得的公式文本心算时会照抄错误结果，例如 p692 将 `0.48 × 9.6` 印为 `4.68`，正确值为 `4.61`。`calculate` 与 `lookup_table` 返回经 159 条公式断言、256 条表格检查校验后的数值，并以 `warning` 字段说明原书印刷值与库内取值。完整勘误清单见 [公式](../数据/公式.md)。
+**设置计算工具的原因。** 原书存在印刷错误，模型对检索所得的公式文本心算时会照抄错误结果，例如 p692 将 `0.48 × 9.6` 印为 `4.68`，正确值为 `4.61`。`calculate` 与 `lookup_table` 返回经 159 条公式断言、262 项表格自检（168 条表断言、54 张表的结构不变量、40 条代码内检查）校验后的数值，并以 `warning` 字段说明原书印刷值与库内取值。完整勘误清单见 [公式](../数据/公式.md)。
 
 **`list_formulas` 的分层返回。** 94 条公式一次性返回会增加模型选择错误的概率。不填写参数时只返回章节索引，指定 `chapter` 或 `query` 时才展开为清单。
 
@@ -109,7 +109,7 @@ $$P=\frac{\rho gQH}{1000\eta}=35.93\ \mathrm{kW}$$
 
 ## 4. 客户端配置
 
-**图形界面。** 安装插件后打开「泵阀知识库」，点击 `pump-kb-mcp` 一行的配置入口，服务地址、凭据名、连接超时与工具调用超时均为表单字段，保存后立即重连。
+**图形界面。** 安装插件后打开「泵阀知识库」，点击 `pump-kb-mcp` 一行的配置入口，服务地址、连接超时与工具调用超时均为表单字段（凭据名固定为 `PUMP_KB_TOKEN`，不在表单里改），保存后立即重连。
 
 **配置默认值。** 位于 `plugin/cordis.patch.yml`，用于批量部署：
 
@@ -118,7 +118,7 @@ $$P=\frac{\rho gQH}{1000\eta}=35.93\ \mathrm{kW}$$
     - id: pump-kb-mcp
       name: '@local/pump-kb-mcp-connection'
       config:
-        url: 'https://203.0.113.10/mcp'
+        url: ''
         tokenRef: PUMP_KB_TOKEN
         startupTimeoutMs: 60000
         toolCallTimeoutMs: 180000
@@ -135,11 +135,12 @@ $$P=\frac{\rho gQH}{1000\eta}=35.93\ \mathrm{kW}$$
 ## 5. HTTP 接口
 
 ```bash
-python -m server.pump.server --http --host 0.0.0.0 --port 8848 --token <token>
+export PUMP_KB_TOKEN='<token>'
+python -m server.pump.server --http --host 0.0.0.0 --port 8848
 ```
 
-- `/healthz` 不需要鉴权，供容器与反向代理探活；其余路径要求 `Authorization: Bearer <token>`。
-- 环境变量 `PUMP_KB_TOKEN` 等价于 `--token` 参数。`--host 0.0.0.0` 且未设置令牌时，启动过程会输出警告。
+- `/healthz` 不需要鉴权，只返回 `{"status":"ok"}`，供容器与反向代理探活；其余路径要求 `Authorization: Bearer <token>`。
+- token **只从环境变量 `PUMP_KB_TOKEN` 读取**，不再接受 `--token` 参数（进程参数对同机用户可见）。`--host` 不是环回地址时，token 为空/过短/是占位值，进程直接退出 2。
 - 服务无状态，返回 JSON，可部署多副本，不依赖 SSE 长连接。
 - **Host 头默认不校验。** MCP SDK 在 `--host` 为 `127.0.0.1` 时自动仅放行 localhost，而反向代理会转发原始域名，该检查开启时所有外部请求将返回 421。需要开启 DNS rebinding 防护时，显式设置 `PUMP_KB_ALLOWED_HOSTS=pump.example.com`（逗号分隔，支持 `域名:端口`）。
 

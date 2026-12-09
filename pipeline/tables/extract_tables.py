@@ -93,7 +93,8 @@ if __name__ == '__main__':
     B = book_from_argv()
     rows = extract(paths.pages_path(B.slug))
     out = ensure(paths.book_dir(B.slug) / 'tables') / 'tables_raw.json'
-    json.dump(rows, open(out, 'w', encoding='utf-8'), ensure_ascii=False)
+    with open(out, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(rows, f, ensure_ascii=False)
     print('抽出表格:', len(rows), '->', out)
     print('有规范题注:', sum(1 for r in rows if r['table_id']))
     print('含合并单元格:', sum(1 for r in rows if r['spans']))

@@ -31,7 +31,7 @@ class Book:
     path: Path                    # book.yaml 所在目录
     authors: tuple[str, ...] = ()
     book_id: str = ""             # 写进 chunk_id 的稳定标识（改了就断引用）
-    page_offset: int = 0          # 印刷页码 = PDF 页序 + offset
+    page_offset: int = 0          # 印刷页码 = PDF 页序 − offset（PDF 前置页数）
     source_file: str = ""         # books/<slug>/source/ 下的原文件名
     pages: int = 0                # 全书页数
 

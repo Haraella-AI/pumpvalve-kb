@@ -7,6 +7,7 @@ server 启动时调用 check()：有 error 就打人话并退出，而不是抛 
 from __future__ import annotations
 
 import importlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,7 +78,11 @@ def check(book: str | None = None) -> list[Item]:
                      ("chunks", paths.chunks_path(slug)),
                      ("figures", paths.figures_index_path(slug))):
         if p.exists() and p.stat().st_size > 0:
-            n = sum(1 for _ in p.open(encoding="utf-8")) if p.suffix == ".jsonl" else 1
+            if p.suffix == ".jsonl":
+                with p.open(encoding="utf-8") as f:
+                    n = sum(1 for _ in f)
+            else:
+                n = 1
             items.append(Item("ok", label, f"{n} 行 · {_rel(p)}"))
         else:
             items.append(Item("error", label, f"缺失 {_rel(p)}", "跑 pipeline：python -m pipeline.run"))
@@ -87,12 +92,25 @@ def check(book: str | None = None) -> list[Item]:
     for label, fn in (("bm25", "bm25.pkl"), ("embeddings", "embeddings.npy")):
         p = idx / fn
         if p.exists() and p.stat().st_size > 0:
-            items.append(Item("ok", f"index:{label}", f"{p.stat().st_size / 1e6:.1f} MB"))
+            items.append(Item("ok", f"index:{label}", f"{p.stat().st_size / 1e6:.1f} MB · {_rel(idx)}"))
         elif label == "bm25":
             items.append(Item("error", "index:bm25", "缺失", "python -m pipeline.run --stages index --bm25-only"))
         else:
             items.append(Item("warn", "index:embeddings", "缺失，检索退回 BM25",
                               "python -m pipeline.run --stages index"))
+
+    # 索引归属：分书目录里的 index_meta 必须指回本书，防止旧布局串书
+    meta = idx / "index_meta.json"
+    if meta.exists():
+        try:
+            owner = json.loads(meta.read_text(encoding="utf-8")).get("book")
+        except (OSError, ValueError):
+            owner = None
+        if owner and owner != slug:
+            items.append(Item("error", "index:book", f"索引属于 {owner!r}，不是 {slug!r}",
+                              "重建该书的索引：python -m pipeline.run --stages index --bm25-only"))
+        else:
+            items.append(Item("ok", "index:book", f"{owner or slug}"))
 
     # 向量模型：轻装可没有，全装没有就会静默降级成 BM25——所以要显式报出来
     try:

@@ -38,14 +38,10 @@ def main():
     data = json.load(open(SRC, encoding="utf-8"))
     pages = sorted(data["pages"], key=lambda p: p.get("page_idx", 0))
 
-    with open(DST, "w", encoding="utf-8") as f:
+    with open(DST, "w", encoding="utf-8", newline="\n") as f:
         for pg in pages:
             pdf_page = pg["page_idx"] + 1
             book_page = pdf_page - PAGE_OFFSET
-            if book_page <= 0:
-                chapter = "前置页"
-            else:
-                chapter = ""
             parts = []
             for b in pg.get("blocks", []):
                 bt = b.get("type")

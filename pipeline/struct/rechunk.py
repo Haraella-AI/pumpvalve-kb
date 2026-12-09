@@ -237,11 +237,19 @@ def main():
     sections = []          # [(key, chapter, section, units)]
     chapter, section, sec_key = "", "", "front"
     cur_units = []
+    used_keys = {}
 
     def close_section():
         nonlocal cur_units
         if cur_units:
-            sections.append((sec_key, chapter, section, cur_units))
+            # 节号会重号：OCR 把 "3.6.2" 与 "3.6.2.1" 前半段识别成同一个号，
+            # 直接拿节号当 id 会让两节的 chunk_id/父节 id 相撞。重号时加 ~n 后缀。
+            key = sec_key
+            n = used_keys.get(sec_key, 0) + 1
+            used_keys[sec_key] = n
+            if n > 1:
+                key = "%s~%d" % (sec_key, n)
+            sections.append((key, chapter, section, cur_units))
         cur_units = []
 
     for pg in pages:
@@ -252,7 +260,7 @@ def main():
                 continue
             txt_probe = extract(b.get("content", ""))[:60]
             m = re.match(r"^第\s*(\d+)\s*章\s*(.+)", txt_probe.strip())
-            if m and bt in ("paragraph_title", "doc_title"):
+            if m and bt == "paragraph_title":
                 close_section()
                 chapter = "第%s章 %s" % (m.group(1), m.group(2).strip())
                 section, sec_key = "", "ch%s" % m.group(1)
@@ -286,10 +294,20 @@ def main():
             c["embed_text"] = ("%s %s\n%s" % (ch, sec, c["text"])).strip()
         chunks.extend(cs)
 
-    with open(CHUNKS, "w", encoding="utf-8") as f:
+    # 身份唯一性：chunk_id 与 section_id 都会被引用、写进出处，重号必须在这里挡住
+    chunk_ids = [c["chunk_id"] for c in chunks]
+    section_ids = [p["section_id"] for p in parents]
+    for label, ids in (("chunk_id", chunk_ids), ("section_id", section_ids)):
+        if len(set(ids)) != len(ids):
+            dup = sorted({x for x in ids if ids.count(x) > 1})[:5]
+            raise SystemExit("生成结果有重复 %s：%s" % (label, dup))
+    if not chunks:
+        raise SystemExit("没有生成任何 chunk，检查 full.json 与切分规则")
+
+    with open(CHUNKS, "w", encoding="utf-8", newline="\n") as f:
         for c in chunks:
             f.write(json.dumps(c, ensure_ascii=False) + "\n")
-    with open(SECTIONS, "w", encoding="utf-8") as f:
+    with open(SECTIONS, "w", encoding="utf-8", newline="\n") as f:
         for p in parents:
             f.write(json.dumps(p, ensure_ascii=False) + "\n")
 
@@ -307,8 +325,8 @@ def main():
     for c in chunks:
         stats["types"][c["content_type"]] = stats["types"].get(c["content_type"], 0) + 1
     print(json.dumps(stats, ensure_ascii=False, indent=1))
-    json.dump(stats, open(STATS, "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
+    with open(STATS, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(stats, f, ensure_ascii=False, indent=1)
 
 
 if __name__ == "__main__":

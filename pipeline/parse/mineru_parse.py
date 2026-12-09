@@ -34,6 +34,7 @@ def main():
 
     log("总计 %d 页，分 %d 批：%s" % (TOTAL, len(batches), batches))
 
+    failed = []
     for start, end in batches:
         tag = "%04d_%04d" % (start, end)
         md_path = os.path.join(OUT, "md_%s.md" % tag)
@@ -65,8 +66,17 @@ def main():
             log("完成批次 %s：%d 页 %d 块，用时 %.0fs"
                 % (tag, npages, nblk, time.time() - t0))
         except Exception as e:
+            failed.append(tag)
             log("批次 %s 失败：%s" % (tag, e))
             log(traceback.format_exc()[-800:])
+
+    # 有批次失败就不合并：残缺的 full.json 看起来和正常产物一样，
+    # 后面的 pages/struct 会拿着缺页的语料继续跑，错误要到检索时才发现。
+    if failed:
+        log("有 %d 个批次失败（%s），拒绝合并。补齐后重跑本 stage。"
+            % (len(failed), ", ".join(failed)))
+        log("NOT DONE")
+        sys.exit(1)
 
     # 合并
     log("开始合并")
@@ -78,7 +88,8 @@ def main():
         js_path = os.path.join(OUT, "json_%s.json" % tag)
         md_path = os.path.join(OUT, "md_%s.md" % tag)
         if not os.path.exists(js_path):
-            continue
+            log("缺批次文件 %s，拒绝合并" % js_path)
+            sys.exit(1)
         with open(js_path, encoding="utf-8") as f:
             d = json.load(f)
         if meta is None:
@@ -89,6 +100,10 @@ def main():
                 md_parts.append("<!-- ===== pages %d-%d ===== -->\n" % (start, end) + f.read())
 
     all_pages.sort(key=lambda p: p.get("page_idx", 0))
+    if len(all_pages) != TOTAL:
+        log("合并页数 %d ≠ 预期 %d，拒绝写 full.json" % (len(all_pages), TOTAL))
+        log("NOT DONE")
+        sys.exit(1)
     full = {"metadata": meta, "pages": all_pages}
     with open(os.path.join(OUT, "full.json"), "w", encoding="utf-8") as f:
         json.dump(full, f, ensure_ascii=False)

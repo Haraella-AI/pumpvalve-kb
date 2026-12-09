@@ -22,15 +22,19 @@ from server.common import paths
 def main():
     B = book_from_argv()
     chunks_file = paths.chunks_path(B.slug)
-    rows = [json.loads(l) for l in open(chunks_file, encoding="utf-8")]
-    out = ensure(paths.index_dir(B.slug))
+    with open(chunks_file, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f]
+    out = ensure(paths.index_write_dir(B.slug))
     print("book:", B.slug, "| chunks:", len(rows), "| out:", out)
 
     bm25_only = "--bm25-only" in sys.argv
 
     # 只重建 BM25 时，沿用已有 meta 里的模型信息，否则会把混合检索的模型路径冲掉
     meta_file = os.path.join(out, "index_meta.json")
-    old = json.load(open(meta_file, encoding="utf-8")) if os.path.exists(meta_file) else {}
+    old = {}
+    if os.path.exists(meta_file):
+        with open(meta_file, encoding="utf-8") as f:
+            old = json.load(f)
 
     dim = int(old.get("dim") or 0)
     model_name = old.get("model") or ""
@@ -53,24 +57,26 @@ def main():
         # 显式设了 PUMP_KB_MODEL 时按原样记，那是使用者的明确选择。
         model_name = os.environ.get("PUMP_KB_MODEL") or "BAAI/bge-m3"
 
-    # BM25：jieba 分词，与检索端的切词保持一致
+    # BM25：jieba 分词并与检索端统一小写，否则查 "NPSH"/"MPa" 时词表对不上
     import jieba  # noqa: PLC0415
 
     tokenized = []
     for r in rows:
-        tokenized.append([t for t in jieba.cut(r.get("embed_text") or r["text"]) if t.strip()])
+        tokenized.append([t.lower() for t in jieba.cut(r.get("embed_text") or r["text"])
+                          if t.strip()])
     from rank_bm25 import BM25Okapi  # noqa: PLC0415
 
     bm25 = BM25Okapi(tokenized)
     with open(os.path.join(out, "bm25.pkl"), "wb") as f:
         pickle.dump({"bm25": bm25, "tokens": tokenized}, f)
 
-    with open(os.path.join(out, "chunk_ids.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out, "chunk_ids.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump([r["chunk_id"] for r in rows], f, ensure_ascii=False)
 
-    json.dump({"book": B.slug, "chunks": len(rows), "dim": dim, "model": model_name},
-              open(os.path.join(out, "index_meta.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
+    with open(os.path.join(out, "index_meta.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"book": B.slug, "chunks": len(rows), "dim": dim,
+                   "model": model_name, "tokenizer": "jieba-lower"}, f,
+                  ensure_ascii=False, indent=1)
     print("done:", out)
 
 

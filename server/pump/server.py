@@ -153,26 +153,74 @@ VERSION = version.SERVICE_VERSION
 # 万一某本书的插图是整页扫描，宁可不发，也不要一次吐几 MB 的 base64。
 MAX_INLINE_BYTES = 4 * 1024 * 1024
 
+
+def _clip(text: str, limit: int):
+    """按长度截断，但不切断公式 / 表格 / 图片这些原子单元。
+
+    返回 ``(片段, 是否截断)``。中文按字符计，``limit`` 之外的调用方只关心
+    “有没有被截断”——被切在 ``$$`` 或 ``<table>`` 中间会让下游渲染整段崩掉。
+    """
+    if len(text) <= limit:
+        return text, False
+    cut = text.rfind("\n", 0, limit)
+    if cut < limit // 2:
+        cut = limit
+    prefix = text[:cut]
+    if prefix.count("$$") % 2:
+        j = prefix.rfind("$$")
+        if j > 0:
+            cut = j
+            prefix = text[:cut]
+    if prefix.count("<table") > prefix.count("</table>"):
+        j = prefix.rfind("<table")
+        if j > 0:
+            cut = j
+    img = prefix.rfind("![](")
+    if img != -1 and ")" not in prefix[img:]:
+        cut = img
+    return text[:cut].rstrip(), True
+
 server = MCPServer(name="pump-kb", instructions=INSTRUCTIONS, version=VERSION)
 
 _state = {}
 
 
+_SEARCH_CACHE_MAX = 4
+
+
+def _scope_key(scope: str) -> tuple:
+    """scope 规范化：切词、去重、小写、排序。
+
+    "mechanical,pump" 与 "pump, mechanical" 必须命中同一份检索器——每个
+    Searcher 都会装载整份语料（全装还会加载一份向量模型），不能按字符串原样缓存。
+    """
+    return tuple(sorted({t.lower() for t in _terms(scope)}))
+
+
 def _searcher(scope: str = ""):
-    """按学科 scope 组装检索器；同一 scope 在进程内只建一次。
+    """按学科 scope 组装检索器；同一 scope 在进程内只建一次，最多保留 4 份。
 
     scope 为空 → 所有 applies_to 含 pump 的书（泵书 + 将来的材料/腐蚀手册）。
     scope="mechanical" → 再加学科过滤，只查讲机械的那几本。
     """
-    if ("search", scope) not in _state:
-        from server.common.search import Searcher  # noqa: PLC0415
+    from collections import OrderedDict  # noqa: PLC0415
 
-        domains = _terms(scope)
-        books = catalog.select(domains=domains, applies_to="pump")
-        if not books:
-            return None, domains
-        _state[("search", scope)] = Searcher([b.slug for b in books])
-    return _state[("search", scope)], _terms(scope)
+    from server.common.search import Searcher  # noqa: PLC0415
+
+    key = _scope_key(scope)
+    cache = _state.setdefault("searches", OrderedDict())
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key], list(key)
+
+    books = catalog.select(domains=list(key) or None, applies_to="pump")
+    if not books:
+        return None, list(key)
+    s = Searcher([b.slug for b in books])
+    cache[key] = s
+    while len(cache) > _SEARCH_CACHE_MAX:
+        cache.popitem(last=False)
+    return s, list(key)
 
 
 class _UnknownBook(Exception):
@@ -244,13 +292,31 @@ def _cite_book() -> str:
     return f"《{books[0].title}》" if len(books) == 1 else ""
 
 
-def _fig_in(d, key: str):
-    """先精确匹配，再退化到子串——图号在各书里的写法不完全统一。"""
-    fig = d["figures"].get(key)
-    if fig:
-        return fig
-    cand = [v for k, v in d["figures"].items() if key and key in k]
-    return cand[0] if cand else None
+_FIG_TRANS = str.maketrans({" ": "", "—": "-", "–": "-", "－": "-", "一": "-"})
+_FIG_SUFFIX = re.compile(r"_\d+$")
+
+
+def _norm_fig_id(fig_id) -> str:
+    """图号归一：去空格，各种破折号（含 OCR 常见的“一”）统一成 ASCII 连字符。"""
+    return str(fig_id).translate(_FIG_TRANS)
+
+
+def _fig_lookup(d, key: str):
+    """(命中的图, 歧义候选)。
+
+    只做“规范化后相等”匹配，再用重复图号的后缀（``图1-1_2``）作为兜底；
+    绝不拿子串去猜——``图3-2`` 与 ``图3-20`` 是两个不同的图。
+    """
+    norm = _norm_fig_id(key)
+    for k, v in d["figures"].items():
+        if _norm_fig_id(k) == norm:
+            return v, []
+    base = _FIG_SUFFIX.sub("", norm)
+    hits = [v for k, v in d["figures"].items()
+            if _FIG_SUFFIX.sub("", _norm_fig_id(k)) == base]
+    if len(hits) == 1:
+        return hits[0], []
+    return None, hits
 
 
 @server.tool()
@@ -273,24 +339,30 @@ def search_book(query: str, top_k: int = 5, scope: str = "") -> str:
         }, ensure_ascii=False)
     k = max(1, min(int(top_k or 5), 8))
     hits = s.search(query, k)
+    titles = {b.slug: b.title for b in _library()}
 
     results = []
     for i, h in enumerate(hits, 1):
         c = h["chunk"]
+        text, cut = _clip(c["text"], 900)
+        parent, _ = _clip(h.get("parent_text") or "", 3000)
         results.append({
             "rank": i,
             "book": h["book"],
-            "title": _title_of(h["book"]),
+            "title": titles.get(h["book"], h["book"]),
             "chapter": c["chapter"],
             "section": c["section"],
             "book_page": c["book_page"],
             "short": f"p{c['book_page']}",
             "content_type": c.get("content_type", "mixed"),
-            "text": c["text"][:900],
-            "parent_excerpt": (h.get("parent_text") or "")[:1200],
+            "text": text,
+            "truncated": cut,
+            "parent_excerpt": parent,
         })
     return json.dumps({"query": query, "scope": domains or "all",
-                       "books": s.slugs, "count": len(results), "results": results},
+                       "books": s.slugs, "mode": s.mode,
+                       "model_note": s.model_note,
+                       "count": len(results), "results": results},
                       ensure_ascii=False)
 
 
@@ -312,7 +384,14 @@ def read_page(book_page: int, book: str = "") -> str:
     if err:
         return err
 
-    page = int(book_page)
+    try:
+        page = int(book_page)
+    except (TypeError, ValueError):
+        return json.dumps({"error": "book_page 必须是整数（印刷页码）",
+                           "book_page": book_page}, ensure_ascii=False)
+    if page != book_page or page < 0:
+        return json.dumps({"error": "book_page 必须是整数（印刷页码）",
+                           "book_page": book_page}, ensure_ascii=False)
     p = d["pages"].get(page)
     if not p and not book:
         others = [o for o in _loaded_books(exclude=d["slug"]) if o["pages"].get(page)]
@@ -331,14 +410,15 @@ def read_page(book_page: int, book: str = "") -> str:
         if not book:
             out["books_checked"] = [b.slug for b in _library()]
         return json.dumps(out, ensure_ascii=False)
+    text, cut = _clip(p["text"], 6000)
     return json.dumps({
         "book": d["slug"],
         "title": _title_of(d["slug"]),
         "book_page": p["book_page"],
         "short": f"p{p['book_page']}",
         "pdf_page": p["pdf_page"],
-        "text": p["text"][:6000],
-        "truncated": len(p["text"]) > 6000,
+        "text": text,
+        "truncated": cut,
     }, ensure_ascii=False)
 
 
@@ -358,19 +438,36 @@ def get_figure(fig_id: str, book: str = "",
     d, err = _book_or_error(book)
     if err:
         return [TextContent(type="text", text=err)]
-    key = str(fig_id).replace(" ", "").replace("—", "-").replace("–", "-")
-    fig = _fig_in(d, key)
+    key = _norm_fig_id(fig_id)
+    fig, amb = _fig_lookup(d, key)
+
+    def _cand(rec, book_data):
+        return {"book": book_data["slug"], "title": _title_of(book_data["slug"]),
+                "fig_id": rec["fig_id"], "caption": rec.get("caption", "")}
+
+    if amb:
+        return [TextContent(type="text", text=json.dumps({
+            "error": "这个图号在本库里有多个同名插图（重复图号），请用 book 或带后缀的 fig_id 指定",
+            "fig_id": fig_id,
+            "candidates": [_cand(r, d) for r in amb],
+        }, ensure_ascii=False))]
+
     if not fig and not book:
-        hits = [(o, f) for o in _loaded_books(exclude=d["slug"])
-                for f in [_fig_in(o, key)] if f]
+        found, ambiguous = [], []
+        for o in _loaded_books(exclude=d["slug"]):
+            f, cand = _fig_lookup(o, key)
+            if f:
+                found.append((o, f))
+            else:
+                ambiguous.extend((o, r) for r in cand)
+        hits = found + ambiguous
         if len(hits) == 1:
             d, fig = hits[0]
         elif len(hits) > 1:
             return [TextContent(type="text", text=json.dumps({
                 "error": "这个图号在多本书里都有，请用 book 指定",
                 "fig_id": fig_id,
-                "candidates": [{"book": o["slug"], "title": _title_of(o["slug"]),
-                                "caption": f.get("caption", "")} for o, f in hits],
+                "candidates": [_cand(r, o) for o, r in hits],
             }, ensure_ascii=False))]
     if not fig:
         out = {"error": "未找到该图", "fig_id": fig_id, "book": d["slug"]}
@@ -394,7 +491,7 @@ def get_figure(fig_id: str, book: str = "",
         meta = {"inlined": False, "reason": "图片文件不存在"}
 
     text = json.dumps({**fig, "book": d["slug"], "title": _title_of(d["slug"]),
-                       "short": key, "image": meta}, ensure_ascii=False)
+                       "short": fig["fig_id"], "image": meta}, ensure_ascii=False)
     return [TextContent(type="text", text=text)] + ([block] if block else [])
 
 
@@ -574,7 +671,7 @@ def _rank(f, q):
 
 def _terms(query: str) -> list:
     """按空白和中文顿号/逗号/斜杠切词，多词之间取"与"。"""
-    return [t for t in re.split(r"[\s,，、/;；]+", query.strip()) if t]
+    return [t for t in re.split(r"[\s,，、/;；]+", str(query or "").strip()) if t]
 
 
 # 泛词不该参与匹配：用户写"扬程 计算"时意图是"扬程"，不是"计算"
@@ -681,8 +778,14 @@ _CH_MAP_PAGES = ((0, 79, '4'), (80, 189, '6'), (190, 302, '8'), (303, 362, '9'),
                  (363, 423, '11'), (424, 490, '15'), (491, 529, '16'),
                  (530, 599, '19'), (600, 623, '20'), (624, 677, '21'), (678, 900, '22'))
 
+_TID_CH = re.compile(r"^t(\d+)_")
+
 
 def _table_chapter(row):
+    """表所属章：优先用 table_id 的 ``t{章}_`` 前缀（与书无关），页段只作兜底。"""
+    m = _TID_CH.match(str(row.get("table_id", "")))
+    if m:
+        return m.group(1)
     p = row["book_page"]
     for lo, hi, ch in _CH_MAP_PAGES:
         if lo <= p <= hi:
@@ -759,10 +862,8 @@ class _Guard:
         if path == "/healthz":
             from starlette.responses import JSONResponse  # noqa: PLC0415
 
-            return await JSONResponse({"status": "ok", "server": "pump-kb",
-                                       "version": VERSION,
-                                       "kb_version": version.kb_version(),
-                                       "books": _library_summary()})(scope, receive, send)
+            # 只回探活需要的最小信息：版本号与书目属指纹，不应对未鉴权方公开
+            return await JSONResponse({"status": "ok"})(scope, receive, send)
 
         if self.token and path.startswith(self.mcp_path):
             header = ""
@@ -779,6 +880,16 @@ class _Guard:
                                           status_code=401)(scope, receive, send)
 
         return await self.app(scope, receive, send)
+
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_WEAK_TOKENS = {"change-me", "change-me-to-a-long-random-string", "changeme",
+                "token", "dev", "test", "password"}
+
+
+def _weak_token(token: str) -> bool:
+    """占位/过短的 token 不允许在非环回地址上使用。"""
+    return len(token) < 24 or token.strip().lower() in _WEAK_TOKENS
 
 
 def main():
@@ -800,13 +911,27 @@ def main():
 
     import uvicorn  # noqa: PLC0415
 
-    host = _arg("--host", "0.0.0.0")
+    host = _arg("--host", "127.0.0.1")
     try:
         port = int(_arg("--port", "8848"))
     except ValueError:
         print(f"[pump-kb] --port 需要整数，收到 {_arg('--port', '')!r}", file=sys.stderr)
         sys.exit(2)
-    token = _arg("--token", os.environ.get("PUMP_KB_TOKEN", "")) or ""
+    token = (os.environ.get("PUMP_KB_TOKEN", "") or "").strip()
+
+    # 对外监听必须 fail closed：没有 token、或 token 是占位/弱口令，直接拒绝启动。
+    # 环回地址（本地调试、systemd 反代形态）不强制，方便本机自测。
+    if host not in _LOOPBACK_HOSTS:
+        if not token:
+            print("[pump-kb] 拒绝启动：对外监听（--host %s）却没有设置 token。"
+                  "请用 PUMP_KB_TOKEN 环境变量提供，或只绑 127.0.0.1 交给反向代理。" % host,
+                  file=sys.stderr)
+            sys.exit(2)
+        if _weak_token(token):
+            print("[pump-kb] 拒绝启动：对外监听的 token 过短或是占位值。"
+                  "请生成至少 24 字符的随机 token（python -c \"import secrets;"
+                  "print(secrets.token_urlsafe(32))\"）。", file=sys.stderr)
+            sys.exit(2)
 
     # 无状态 + JSON 响应：每个请求独立，便于多副本与反代，也不依赖 SSE 长连接
     app = server.streamable_http_app(
@@ -818,9 +943,6 @@ def main():
     )
     app = _Guard(app, token)
 
-    if not token and host not in ("127.0.0.1", "localhost", "::1"):
-        print("[pump-kb] 警告：未设置 PUMP_KB_TOKEN 却对外监听，任何人都能调用。"
-              "生产环境请设 token，或只绑 127.0.0.1 交给反代。", file=sys.stderr)
     print(f"[pump-kb] {VERSION}  http://{host}:{port}/mcp  "
           f"auth={'bearer' if token else 'none'}  health=/healthz", file=sys.stderr)
     uvicorn.run(app, host=host, port=port, log_level="info")

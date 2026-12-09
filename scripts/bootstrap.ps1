@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
 .SYNOPSIS
     安装 pumpvalve-kb 的 Python 环境（.venv）。
@@ -66,6 +66,7 @@ $ErrorActionPreference = 'Continue'
 foreach ($cand in $Candidates) {
     $exe = $cand[0]
     $pre = $cand[1]
+    $LASTEXITCODE = 0
     & $exe @pre -c 'import sys' 2>&1 | Out-Null
     if ($LASTEXITCODE -eq 0) { $PyExe = $exe; $PyPrefix = $pre; break }
 }
@@ -116,7 +117,20 @@ if ($uv) {
 }
 else {
     & $Vpy -m pip install --upgrade pip --quiet
-    & $Vpy -m pip install -r $Req --extra-index-url https://download.pytorch.org/whl/cpu
+    # --extra-index-url 不改变 pip 的择优规则，full/dev 仍可能装上 PyPI 的 CUDA 版；
+    # 与 Dockerfile 一样先把 CPU torch 单独装好，再装其余依赖。
+    if ($Tier -in @('full', 'dev')) {
+        $torchLine = Get-Content (Join-Path $Root 'requirements\full.txt') |
+            Where-Object { $_ -match '^torch==' } | Select-Object -First 1
+        if ($torchLine) {
+            $torchVer = $torchLine -replace '^torch==', ''
+            & $Vpy -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==$torchVer"
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host '!! CPU 轮子不可用，回退 PyPI（会带 CUDA 依赖）' -ForegroundColor Yellow
+            }
+        }
+    }
+    & $Vpy -m pip install -r $Req
 }
 if ($LASTEXITCODE -ne 0) { Fail '依赖安装失败。检查网络或代理（uv 可设 UV_CACHE_DIR / UV_INDEX_URL）。' }
 
@@ -129,6 +143,26 @@ $mark = [ordered]@{
     requirements = "requirements/$Tier.txt"
 }
 $mark | ConvertTo-Json | Set-Content -Path (Join-Path $Venv 'bootstrap.json') -Encoding UTF8
+
+# ---------------------------------------------------------------- 索引
+# data/index 是构建产物，不进版本库；clone 下来没有它，服务能起但第一次检索就报缺索引。
+# 与 bootstrap.sh 保持一致：平铺布局与分书布局都算“已有索引”。
+$IndexRoot = Join-Path $Root 'data\index'
+$HasIndex = (Test-Path (Join-Path $IndexRoot 'bm25.pkl')) -or
+    [bool](Get-ChildItem -Path $IndexRoot -Filter bm25.pkl -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1)
+$HasChunks = [bool](Get-ChildItem -Path (Join-Path $Root 'books') -Filter chunks.jsonl -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1)
+if (-not $HasIndex -and $HasChunks) {
+    Write-Host '未找到索引，先建词法索引（BM25，约 4 秒）…'
+    Push-Location $Root
+    try {
+        & $Vpy -m pipeline.run --stages index --bm25-only
+        if ($LASTEXITCODE -ne 0) { Fail '建索引失败。' }
+    }
+    finally { Pop-Location }
+    if ($Tier -in @('full', 'dev')) {
+        Write-Host "提示：全装还要建向量索引：$Vpy -m pipeline.run --stages index"
+    }
+}
 
 Write-Host ''
 if (-not $SkipCheck) {

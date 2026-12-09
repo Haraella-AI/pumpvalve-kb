@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -46,16 +47,36 @@ def figures_index_path(book: str = DEFAULT_BOOK) -> Path:
 
 
 def index_dir(book: str | None = None) -> Path:
-    """构建产物（embeddings / bm25 / index_meta），不进版本库。
+    """索引目录（读路径）：分书布局 ``data/index/<slug>/``。
 
-    多书时按书分目录：data/index/<slug>/；只有一本书时用 data/index/。
+    旧部署可能把单本书的索引平铺在 ``data/index/``。这里只在
+    ``index_meta.json`` 的 ``book`` 字段确实等于本书时才沿用它，避免
+    “某本书没有自己的目录”被悄悄解释成“读另一本书的索引”。
+    写入一律走 :func:`index_write_dir`，永远落在分书目录。
     """
     base = DATA_DIR / "index"
-    if book:
-        per_book = base / book
-        if per_book.exists():
-            return per_book
-    return base
+    if not book:
+        return base
+    per_book = base / book
+    if per_book.exists():
+        return per_book
+    if _index_owner(base) == book:
+        return base
+    return per_book
+
+
+def index_write_dir(book: str) -> Path:
+    """索引目录（写路径）：永远是 ``data/index/<slug>/``，不会覆盖别的书。"""
+    return DATA_DIR / "index" / book
+
+
+def _index_owner(d: Path) -> str:
+    """读 ``index_meta.json`` 的 book 字段；读不出来就返回空串。"""
+    try:
+        return str(json.loads((d / "index_meta.json").read_text(encoding="utf-8"))
+                   .get("book") or "")
+    except (OSError, ValueError):
+        return ""
 
 
 def models_dir() -> Path:
@@ -111,7 +132,7 @@ def model_path() -> str | None:
     import json
 
     spec = None
-    meta = index_dir() / "index_meta.json"
+    meta = index_dir(DEFAULT_BOOK) / "index_meta.json"
     if meta.exists():
         try:
             spec = json.loads(meta.read_text(encoding="utf-8")).get("model")
@@ -132,5 +153,5 @@ def model_path() -> str | None:
 
 
 def has_index() -> bool:
-    d = index_dir()
+    d = index_dir(DEFAULT_BOOK)
     return (d / "embeddings.npy").exists() and (d / "bm25.pkl").exists()

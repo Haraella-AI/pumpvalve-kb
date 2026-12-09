@@ -6,6 +6,17 @@
 核验发现的两处源数据问题记在 note 里，见 t4_1_ns 与 t8_7_eff_deepwell。
 """
 import json
+import os
+import sys
+
+# 允许 `python pipeline/tables/build_tables.py` 与 `python -m pipeline.tables.build_tables`
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+import glob
+import importlib.util
+
+from pipeline.common import ensure
+from server.common import paths as P
 
 T = []
 
@@ -114,11 +125,12 @@ deta('t8_7_deta', '表8-7 附', '长轴离心深井泵效率修正值 n_s=210~30
      [0, 0.2, 0.5, 0.7, 1.0, 1.4, 1.7, 2.1, 2.5, 3.0])
 
 deta('t8_8_deta', '表8-8 附', '小型潜水泵效率修正值', 245,
-     [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 90, 100, 110,
-      220, 230, 240, 250, 260, 270, 280, 290, 300, 320],
-     [25, 22.5, 20, 17, 14.3, 12, 10, 8.5, 7.2, 6.0, 5.0, 4.0, 3.2, 2.0, 1.0, 0.6,
-      0.3, 0.65, 1.0, 1.3, 1.6, 2.0, 2.3, 2.6, 3.0, 4.0],
-     'n_s 序列在 110 与 220 之间有空档（对应 120~210 不修正段）。')
+     [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 90, 100, 110, 120,
+      210, 220, 230, 240, 250, 260, 270, 280, 290, 300, 320],
+     [25, 22.5, 20, 17, 14.3, 12, 10, 8.5, 7.2, 6.0, 5.0, 4.0, 3.2, 2.0, 1.0, 0.6, 0,
+      0, 0.3, 0.65, 1.0, 1.3, 1.6, 2.0, 2.3, 2.6, 3.0, 4.0],
+     '120~210 为不修正段：两端补 0 作锚点（书上是空档），否则 210.1 会按 '
+     '110→220 的直线插出 0.327，而正确值≈0.003。')
 
 # ---------------------------------------------------------------- 表8-9
 add(
@@ -185,13 +197,6 @@ ERRATA = {
 
 # ---------------------------------------------------------------- 分片表
 # pipeline/tables/parts/*.py 各自导出 TABLES / CHECKS，并行核表时互不干扰
-import glob
-import importlib.util
-import os
-
-from pipeline.common import ensure
-from server.common import paths as P
-
 OUT = ensure(P.COMPUTE_DIR / 'tables')
 PARTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'parts')
 
@@ -230,8 +235,10 @@ T = [t for t in T if t['table_id'] not in DROP]
 CHECKS = [c for c in CHECKS if c[0] not in DROP]
 print('\n出库:', ', '.join(f'{k}（{v[:20]}…）' for k, v in DROP.items()))
 
-json.dump(T, open(os.path.join(OUT, 'tables.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-json.dump(CHECKS, open(os.path.join(OUT, 'table_checks.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+with open(os.path.join(OUT, 'tables.json'), 'w', encoding='utf-8', newline='\n') as f:
+    json.dump(T, f, ensure_ascii=False, indent=1)
+with open(os.path.join(OUT, 'table_checks.json'), 'w', encoding='utf-8', newline='\n') as f:
+    json.dump(CHECKS, f, ensure_ascii=False, indent=1)
 
 print('\n合计表数:', len(T), ' 断言:', len(CHECKS), ' 勘误标注:', n_errata)
 missing = [k for k in ERRATA if k not in seen]

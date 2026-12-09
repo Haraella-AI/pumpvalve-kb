@@ -19,10 +19,50 @@ from __future__ import annotations
 import json
 import pickle
 import sys
+import threading
 
 import numpy as np
 
 from server.common import paths
+
+# 向量模型进程内只加载一份：每个 Searcher 各建一个实例，在全装档就是每份 2 GB。
+# 加载失败也缓存原因，避免每次换 scope 都重试一遍（OOM 场景下重试本身就很贵）。
+_MODEL = None
+_MODEL_NOTE = ""
+_MODEL_READY = False
+_MODEL_LOCK = threading.Lock()
+
+
+def _reset_model_cache() -> None:
+    """测试用：清掉进程级模型缓存。"""
+    global _MODEL, _MODEL_NOTE, _MODEL_READY
+    with _MODEL_LOCK:
+        _MODEL, _MODEL_NOTE, _MODEL_READY = None, "", False
+
+
+def _shared_model():
+    """(model, note)。第一次调用时尝试加载，之后所有 Searcher 共用。"""
+    global _MODEL, _MODEL_NOTE, _MODEL_READY
+    with _MODEL_LOCK:
+        if _MODEL_READY:
+            return _MODEL, _MODEL_NOTE
+        try:
+            from sentence_transformers import SentenceTransformer  # noqa: PLC0415
+        except ImportError as e:
+            _MODEL_NOTE = f"未安装 sentence-transformers（{e}）"
+        else:
+            try:
+                model = paths.model_path()
+                _MODEL = SentenceTransformer(model, device="cpu") if model \
+                    else SentenceTransformer("BAAI/bge-m3", device="cpu")
+                _MODEL.max_seq_length = 512
+            except Exception as e:  # noqa: BLE001  下不动/内存不足/权重损坏都在这里
+                _MODEL = None
+                _MODEL_NOTE = f"向量模型加载失败（{type(e).__name__}: {e}）"
+        _MODEL_READY = True
+        if _MODEL is None:
+            print(f"[pump-kb] 检索降级为 BM25：{_MODEL_NOTE}", file=sys.stderr)
+        return _MODEL, _MODEL_NOTE
 
 
 class Searcher:
@@ -34,7 +74,7 @@ class Searcher:
         self.model = None
         self.model_note = ""
         if not light and any(u["emb"] is not None for u in self.units):
-            self._load_model()
+            self.model, self.model_note = _shared_model()
 
     # ---------------------------------------------------------------- 装载
     def _load_unit(self, slug: str) -> dict:
@@ -46,6 +86,15 @@ class Searcher:
             )
 
         idx = paths.index_dir(slug)
+        meta_file = idx / "index_meta.json"
+        if meta_file.exists():
+            try:
+                owner = json.loads(meta_file.read_text(encoding="utf-8")).get("book")
+            except (OSError, ValueError):
+                owner = None
+            if owner and owner != slug:
+                raise ValueError(f"{idx} 的 index_meta.json 属于 {owner!r}，不是 {slug!r}；"
+                                 "索引目录被串用了，重建本书索引")
         bm25_file = idx / "bm25.pkl"
         if not bm25_file.exists():
             raise FileNotFoundError(
@@ -53,14 +102,16 @@ class Searcher:
                 "跑 pipeline/index 重 build；或把 data/index/<slug>/ 放好。"
             )
 
-        rows = [json.loads(line) for line in open(chunks_file, encoding="utf-8")]
+        with open(chunks_file, encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f]
 
         parents = {}
         sp = paths.sections_path(slug)
         if sp.exists():
-            for line in open(sp, encoding="utf-8"):
-                p = json.loads(line)
-                parents[p["section_id"]] = p
+            with open(sp, encoding="utf-8") as f:
+                for line in f:
+                    p = json.loads(line)
+                    parents[p["section_id"]] = p
 
         with open(bm25_file, "rb") as f:
             d = pickle.load(f)
@@ -77,33 +128,6 @@ class Searcher:
         return {"slug": slug, "rows": rows, "parents": parents,
                 "bm25": d["bm25"], "tokens": d.get("tokens"), "emb": emb}
 
-    def _load_model(self):
-        """装载向量模型；装不上就退回 BM25，不让整台服务起不来。
-
-        轻装（没装 sentence-transformers）、没下模型、内存不够——三种都可能发生，
-        而且都发生在 _searcher() 第一次调用的线程里：抛出去就是工具报错，
-        用户只看到 “Error executing tool search_book”。降级要显式留痕。
-        """
-        try:
-            from sentence_transformers import SentenceTransformer  # noqa: PLC0415
-        except ImportError as e:
-            self._degrade(f"未安装 sentence-transformers（{e}）")
-            return
-
-        try:
-            model = paths.model_path()
-            self.model = SentenceTransformer(model, device="cpu") if model \
-                else SentenceTransformer("BAAI/bge-m3", device="cpu")
-            self.model.max_seq_length = 512
-        except Exception as e:  # noqa: BLE001  下不动/内存不足/权重损坏都在这里
-            self.model = None
-            self._degrade(f"向量模型加载失败（{type(e).__name__}: {e}）")
-
-    def _degrade(self, why: str) -> None:
-        self.model = None
-        self.model_note = why
-        print(f"[pump-kb] 检索降级为 BM25：{why}", file=sys.stderr)
-
     # ---------------------------------------------------------------- 检索
     @property
     def mode(self) -> str:
@@ -112,8 +136,9 @@ class Searcher:
     def search(self, query: str, topk: int = 5, cand: int = 50) -> list[dict]:
         import jieba  # noqa: PLC0415  分词器首次调用较慢，延迟导入
 
-        toks = [t for t in jieba.cut(query) if t.strip()]
-        q_set = {t.lower() for t in toks}
+        # 与建索引端保持一致的小写切词：NPSH / MPa / DN 这类缩写在书里大小写混用
+        toks = [t.lower() for t in jieba.cut(query) if t.strip()]
+        q_set = set(toks)
         rank_lists = []
         bm_all = {}
 

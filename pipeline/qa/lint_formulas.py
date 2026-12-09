@@ -9,6 +9,9 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 from compute import formulas as F  # noqa: E402
 
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PARTS_DIR = os.path.join(REPO, "compute", "formulas", "parts")
+
 REQUIRED = ('id', 'name', 'chapter', 'book_page', 'latex', 'ret_unit', 'validity', 'note', 'fn', 'examples')
 UNIT_HINT = ('_m', '_mm', '_m3s', '_m3h', '_rpm', '_kw', '_mpa', '_n', '_pct', '_mps', '_s', '_pa', '_kg', '_c')
 ALLOW_PLAIN = {'rho', 'eta', 'k', 'k2', 'C', 'K', 'ns_cn', 'alpha', 'psi', 'phi', 'sigma', 'beta', 'mu', 'lam',
@@ -39,9 +42,8 @@ for fid, f in F.REGISTRY.items():
             problems.append(f'{fid}: 参数名都没有单位后缀 {sig}')
 
 n_ex = sum(len(f.examples) for f in F.REGISTRY.values())
-print('公式 %d，断言 %d，分片 %d 个' % (len(F.REGISTRY), n_ex, F._N_FROM_PARTS and
-      len([p for p in os.listdir(os.path.join(os.path.dirname(os.path.dirname(
-          os.path.abspath(__file__))), 'pump-kb', 'formulas_parts')) if p.endswith('.py')])))
+n_parts = len([p for p in os.listdir(PARTS_DIR) if p.endswith(".py")]) if os.path.isdir(PARTS_DIR) else 0
+print('公式 %d，断言 %d，分片 %d 个' % (len(F.REGISTRY), n_ex, n_parts))
 if problems:
     print('问题 %d 条：' % len(problems))
     for p in problems[:40]:

@@ -6,7 +6,7 @@
 > 把仓库根目录 [README](../README.md) 里那段提示词整块发给它。
 
 - 服务器：`server/pump/server.py`（streamable-http + Bearer）
-- 语料：由服务器决定——`/healthz` 的 `books` 字段、`search_book` 的 `books` 字段都能看到
+- 语料：由服务器决定——`search_book` 的 `books` 字段能看到本次检索覆盖的书
 - 计算：`list_formulas` 与 `list_tables` 报多少就有多少
 - 工具：7 个，命名空间 `mcp__pump__*`
 
@@ -19,7 +19,6 @@
 
 | 办法 | 看什么 |
 |---|---|
-| `curl https://<域名>/healthz` | `books` 数组：slug 与书名 |
 | 调一次 `search_book` | 返回里的 `books` 列出本次检索覆盖的 slug |
 | 看任意一条检索结果 | `book` 字段就是出处，`read_page` / `get_figure` 可把它传回去 |
 

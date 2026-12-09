@@ -363,7 +363,7 @@ FUNCS = [
         name='直角三角堰流量',
         chapter='第7章',
         book_page=206,
-        latex=r'Q=\alpha\frac{8}{15}\sqrt{2g}\,h_{\mathrm{e}}^{5/2}',
+        latex=r'Q=10^{3}\,\alpha\frac{8}{15}\sqrt{2g}\,h_{\mathrm{e}}^{5/2}\ (\mathrm{L/s})',
         ret_unit='L/s',
         validity='α 查表7-13（0.576~0.61），h_e 有效水头 m；h_e=h+K_h，三角堰 K_h=0.00085 m',
         note='式(7-9)。书上没有堰的例题，但表7-12 给了直角三角堰（B=0.80 m）的流量范围 1.83~48.2，'

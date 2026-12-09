@@ -20,18 +20,25 @@ SERVICE_VERSION = "1.8.0"
 
 
 def _feed(h, p) -> None:
-    """把文件内容与名字喂进哈希；路径参与命名，避免两个同名文件互换位置后哈希不变。"""
+    """把文件内容与名字喂进哈希；路径参与命名，避免两个同名文件互换位置后哈希不变。
+
+    行尾先归一成 LF：同一份仓库在 Windows（CRLF）与 Linux（LF）上必须算出同一个
+    ``kb_version``，否则“数据是否一致”会被行尾差异污染。
+    """
     try:
-        h.update(p.read_bytes())
+        h.update(p.read_bytes().replace(b"\r\n", b"\n"))
     except OSError:
         return
     h.update(p.name.encode("utf-8"))
 
 
 def _inputs(book: str):
-    """决定“答案会变”的东西：语料、系数表、公式代码。"""
+    """决定“答案会变”的东西：语料、系数表、公式代码、书目元数据。"""
+    yield paths.book_dir(book) / "book.yaml"
+    yield paths.pages_path(book)
     yield paths.chunks_path(book)
     yield paths.sections_path(book)
+    yield paths.figures_index_path(book)
     yield paths.COMPUTE_DIR / "tables" / "tables.json"
     yield paths.COMPUTE_DIR / "tables" / "table_checks.json"
     for p in sorted((paths.COMPUTE_DIR / "formulas").rglob("*.py")):

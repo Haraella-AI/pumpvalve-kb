@@ -2,7 +2,7 @@
 """轻装路径：没有向量模型时必须降级到 BM25，而不是让工具抛错。
 
 线上先撞到的就是这个：服务器只装了 light 档，`search_book` 直接返回
-"Error executing tool search_book"，因为 `_load_model()` 把 ImportError 抛给了
+"Error executing tool search_book"，因为 `_shared_model()` 把 ImportError 抛给了
 MCP 框架，而 `mode` 里那句 "self.model is not None" 永远等不到 False。
 
     python tests/test_search_light.py
@@ -15,7 +15,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 from server.common import paths  # noqa: E402
-from server.common.search import Searcher  # noqa: E402
+from server.common.search import Searcher, _reset_model_cache  # noqa: E402
 
 
 class _Block:
@@ -32,6 +32,7 @@ def test_degrades_without_package():
     blocker = _Block()
     sys.meta_path.insert(0, blocker)
     try:
+        _reset_model_cache()
         s = Searcher([paths.DEFAULT_BOOK])
     finally:
         sys.meta_path.remove(blocker)
@@ -56,6 +57,7 @@ def test_degrades_when_model_load_fails():
     fake.SentenceTransformer = boom
     sys.modules["sentence_transformers"] = fake
     try:
+        _reset_model_cache()
         s = Searcher([paths.DEFAULT_BOOK])
     finally:
         sys.modules.pop("sentence_transformers", None)

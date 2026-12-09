@@ -23,7 +23,8 @@ torchinductor_*/
 jieba.cache
 
 # ---- 构建产物：由 pipeline 重建，可 diff 的文本不在此列 ----
-data/index/
+data/index/*
+!data/index/.gitkeep
 data/release/
 data/work/
 data/models/

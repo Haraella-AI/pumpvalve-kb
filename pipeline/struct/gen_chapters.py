@@ -10,7 +10,10 @@ B = book_from_argv()
 CHUNKS = paths.chunks_path(B.slug)
 OUT = ensure(paths.sections_path(B.slug).parent) / "chapters.txt"
 
-rows = [json.loads(l) for l in open(CHUNKS, encoding="utf-8")]
+rows = []
+with open(CHUNKS, encoding="utf-8") as f:
+    for line in f:
+        rows.append(json.loads(line))
 
 ch = OrderedDict()
 for r in rows:
@@ -22,6 +25,6 @@ lines = ["# 章节结构（%d 块 / %d 节）" % (len(rows), sum(len(v[1]) for v
 for k, (n, secs) in ch.items():
     lines.append("- %-42s %4d 块  %3d 节" % (k or "前置页", n, len(secs)))
 
-with open(OUT, "w", encoding="utf-8") as f:
+with open(OUT, "w", encoding="utf-8", newline="\n") as f:
     f.write("\n".join(lines))
 print("\n".join(lines))

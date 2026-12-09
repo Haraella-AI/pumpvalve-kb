@@ -172,6 +172,12 @@ export function apply(ctx, config) {
   const mount = () => {
     const entry = entryOf(config)
     if (!entry.url) {
+      // 地址被清空 = 用户想断开：必须撤掉旧登记，否则旧连接会一直留在管理器里
+      if (dispose) {
+        dispose()
+        dispose = null
+        last = ''
+      }
       console.error('[pump-kb] 还没填服务地址，MCP 服务未登记——去插件页打开本插件的「配置」填上')
       return
     }
