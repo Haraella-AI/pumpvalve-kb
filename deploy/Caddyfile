@@ -10,6 +10,16 @@
 		reverse_proxy 127.0.0.1:8848
 	}
 
+	# 插件包下载口：客户端不需要本机仓库，直接取 .tgz 安装成副本（不是 link:）。
+	# 文件放在 /srv/pump-kb/plugin/，由 docs/部署/服务器部署.md 第 8 节「发布插件包」更新。
+	# 稳定别名 pump-kb-mcp-connection.tgz 是按同名覆盖发布的，必须 no-cache，
+	# 否则代理/浏览器会缓存旧包，客户端下载后哈希对不上。
+	handle /plugin/* {
+		root * /srv/pump-kb
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	# MCP：Caddy 不改 Authorization，由服务自身校验 Bearer
 	handle /mcp* {
 		reverse_proxy 127.0.0.1:8848 {

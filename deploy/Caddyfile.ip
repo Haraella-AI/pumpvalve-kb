@@ -41,6 +41,15 @@ https://203.0.113.10 {
 		file_server
 	}
 
+	# 插件包下载口：给没有本机仓库的客户端直接取 .tgz，装成 profile 内的副本，
+	# 避免插件管理器用 link: 指向源码目录。发布目录见 docs/部署/服务器部署.md 第 8 节。
+	# 稳定别名是按同名覆盖发布的，必须 no-cache，否则代理/浏览器会把旧包递给客户端。
+	handle /plugin/* {
+		root * /srv/pump-kb
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	# MCP：Caddy 不动 Authorization，Bearer 由服务自身校验
 	handle /mcp* {
 		reverse_proxy 127.0.0.1:8848 {

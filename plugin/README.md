@@ -51,10 +51,13 @@
 
 ## 前置条件
 
-- 本机有一个 `plugin/` 目录可装。仓库里就有；只有仓库地址时用稀疏签出只拉这一块：
-  `git clone --depth 1 --filter=blob:none --sparse <仓库地址> pump-kb && cd pump-kb && git sparse-checkout set plugin`
-  （装完别删——DSH 用 `link:` 引用它）
-- 服务器已部署 `pump-kb`（见仓库 `deploy/`），且 `https://<地址>/healthz` 返回 ok
+- 本机有一个插件 `.tgz`：从服务器 `/plugin/pump-kb-mcp-connection.tgz` 下载，放在
+  `~/.dsh/plugin-packages/` 之类不会被清理的目录。安装机**不需要** Git，也不需要克隆或保留仓库目录。
+- 用 DSH 插件页的 **Add plugin** 粘贴 `.tgz` 的绝对路径安装。**不要选「本地目录」**——
+  那会把依赖记成 `link:...`，插件会在源码目录移动或删除后失效。
+- 装完**保留该 `.tgz`**：profile 的依赖记的是它的绝对路径，删掉后 DSH 再装或卸任何插件都会报
+  `ERR_PNPM_TARBALL_READ_LOCAL_TARBALL`。
+- 服务器已部署 `pump-kb`，且 `https://<地址>/healthz` 返回 ok
 - DSH 凭据里有一条 `PUMP_KB_TOKEN`，值与服务端一致
 - 纯 IP 部署用的是 Caddy 内部 CA 签的 IP 证书，本机必须信任这个 CA，否则连接会报
   `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`。证书不用登录服务器取，服务器在 `/ca.crt` 上发布：
@@ -172,10 +175,17 @@ cwd: '<repo>'
 要求本机装了 Python 与 `requirements/full.txt`（`scripts/bootstrap.ps1 -Tier full`）。
 **不要**把它当生产形态：每台机器各存一份语料和索引，就会出现"甲和乙都带页码、数字却不同"的版本漂移。
 
+发布插件包：在仓库根目录运行 `python scripts/pack_plugin.py`，产物在 `data/release/plugin/`
+（脚本自带产物校验，失败即非零退出）。上传到 `/srv/pump-kb/plugin/` 的步骤见
+`docs/部署/服务器部署.md` 第 8 节。
+
 ## 排错
 
 | 现象 | 原因 |
 |---|---|
+| 安装后 Source 是 `link:...` | 用了「本地目录」安装；卸载后改用 `.tgz` |
+| 找不到 `plugin/` 目录 | 安装不依赖仓库；从服务器 `/plugin/` 下载 `.tgz` |
+| 装别的插件报 `ERR_PNPM_TARBALL_READ_LOCAL_TARBALL` | 安装本插件用的 `.tgz` 被删除或移动；放回原路径，或先卸载本插件再重装 |
 | 工具不出现 | 服务器不可达；或凭据缺 `PUMP_KB_TOKEN`（日志会写 `waiting-credentials`） |
 | 调用 401 | 凭据里的 token 与服务端不一致 |
 | 调用 421 | 服务端设了 `PUMP_KB_ALLOWED_HOSTS` 却没列上你的域名 |

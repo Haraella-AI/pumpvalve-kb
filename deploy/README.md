@@ -154,8 +154,13 @@ Caddyfile 里那句 `default_sni` 不是可选项：客户端用 IP 连不会发
 
 ## 客户端（每台本机）
 
-只装 DSH 插件，不需要 Python。装好后在 **插件** 页打开「泵阀知识库」，点这一行的 **配置**：
+只装 DSH 插件，不需要 Python。插件包从 `https://<地址>/plugin/pump-kb-mcp-connection.tgz`
+下载，在 **插件 → Add plugin** 里粘贴 `.tgz` 的绝对路径安装；**不要选「本地目录」**，
+那会生成 `link:` 依赖，源码目录一移动插件就失效。装好后打开「泵阀知识库」的 **配置**：
 服务地址、凭据名、连接超时、工具调用超时都是表单字段，保存即重连，不用碰 YAML。
+
+下载的 `.tgz` 放在 `~/.dsh/plugin-packages/` 之类不会被清理的目录并**保留**：profile 的依赖记的是
+它的绝对路径，删掉后 DSH 再装或卸任何插件都会报 `ERR_PNPM_TARBALL_READ_LOCAL_TARBALL`。
 
 三件事要先就位：
 
@@ -202,6 +207,7 @@ docker compose up -d --build
 - [ ] `PUMP_KB_TOKEN` 是 32 字节随机值，不是 `change-me`
 - [ ] 8848 只绑 `127.0.0.1`，安全组未放行
 - [ ] 对外只有 443（安全组未放行 8848），证书链与客户端信任已对齐
+- [ ] `/plugin/*` 是**公开静态路由**（无令牌）：`/srv/pump-kb/plugin/` 里只放 `.tgz` 与 `SHA256SUMS`，不含任何密钥
 - [ ] 服务账号无登录 shell、仓库只读
 - [ ] 日志不打印 token（当前实现不打印）
 
@@ -211,6 +217,8 @@ docker compose up -d --build
 |---|---|
 | 401 | `Authorization` 少了 `Bearer ` 前缀，或 token 不一致 |
 | 421 Misdirected Request | 设了 `PUMP_KB_ALLOWED_HOSTS` 但没列上反代转发进来的域名；清空即不校验 Host |
+| 装别的插件报 `ERR_PNPM_TARBALL_READ_LOCAL_TARBALL` | 当初安装本插件用的 `.tgz` 被删除或移动；放回原路径，或先卸载本插件再重装 |
+| `/plugin/...` 404 | 插件包没发布，或 Caddyfile 缺 `/plugin/*` 路由；见[服务器部署](../docs/部署/服务器部署.md)第 8 节 |
 | 连接超时 | 安全组没放行 443；或 Caddy 未启动 |
 | 首次检索很慢（几分钟） | 在下载 2.2 GB 模型；先按“预热模型”拉一次 |
 | 首次检索 40 s | 模型已就绪，仍在加载进内存；之后毫秒级 |
