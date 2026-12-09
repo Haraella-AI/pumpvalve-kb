@@ -88,8 +88,10 @@ window.__ModuleLoader__.load({
     }
 
     /** 走配置的字段。令牌不在这里——它进凭据库。 */
-    const FIELDS = [
-      { key: 'url', label: 'url', hint: 'urlHint', text: true, width: '100%' },
+    const URL_FIELD = { key: 'url', label: 'url', hint: 'urlHint', text: true, width: '100%' }
+
+    /** 两个超时排在最末：先定连哪个服务器，再调连接预算。 */
+    const TIMEOUT_FIELDS = [
       { key: 'startupTimeoutMs', label: 'startupTimeoutMs', hint: 'startupTimeoutHint', text: false, width: '220px' },
       { key: 'toolCallTimeoutMs', label: 'toolCallTimeoutMs', hint: 'toolCallTimeoutHint', text: false, width: '220px' },
     ]
@@ -276,7 +278,24 @@ window.__ModuleLoader__.load({
             + (info.source ? ' · ' + t('tokenSource') + '：' + info.source : '')
           : t('tokenMissing')
 
+      /** 一个配置字段：标签、输入框、提示。 */
+      const fieldNode = (field) => h('label', { key: field.key, style: styles.field },
+        h('span', { style: styles.label }, t(field.label)),
+        h('input', {
+          type: field.text ? 'text' : 'number',
+          value: view[field.key],
+          spellCheck: false,
+          disabled: !writable || busy,
+          onChange: edit(field.key),
+          style: { ...styles.input, width: field.width },
+        }),
+        h('span', { style: styles.hint }, t(field.hint)),
+      )
+
       return h('div', { style: styles.wrap },
+        // 先地址、后令牌：地址决定连哪台服务器，令牌是这个地址的凭据
+        fieldNode(URL_FIELD),
+
         // 令牌：写凭据库，不写配置
         h('div', { style: styles.field },
           h('span', { style: styles.label }, t('token')),
@@ -307,18 +326,7 @@ window.__ModuleLoader__.load({
         ),
         h('div', { style: styles.divider }),
 
-        FIELDS.map((field) => h('label', { key: field.key, style: styles.field },
-          h('span', { style: styles.label }, t(field.label)),
-          h('input', {
-            type: field.text ? 'text' : 'number',
-            value: view[field.key],
-            spellCheck: false,
-            disabled: !writable || busy,
-            onChange: edit(field.key),
-            style: { ...styles.input, width: field.width },
-          }),
-          h('span', { style: styles.hint }, t(field.hint)),
-        )),
+        TIMEOUT_FIELDS.map(fieldNode),
         h('div', { style: styles.actions },
           h('button', {
             type: 'button', style: styles.primary,

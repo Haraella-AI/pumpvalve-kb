@@ -1,6 +1,6 @@
 {
   "name": "@local/pump-kb-mcp-connection",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "type": "module",
   "description": "Connects the remote pump and valve design knowledge base MCP server over Streamable HTTP, exposes seven tools as mcp__pump__*, and edits the endpoint, credential, and timeouts in a DSH settings form.",
