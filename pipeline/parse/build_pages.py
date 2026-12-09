@@ -5,6 +5,7 @@ import os
 import re
 
 from pipeline.common import book_from_argv, ensure, full_json
+from pipeline.textfix import extract, fix_symbols
 from server.common import paths
 
 B = book_from_argv()
@@ -15,27 +16,9 @@ PAGE_OFFSET = B.page_offset
 BASE64 = re.compile(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/=\s]+")
 
 
-def extract(node):
-    if isinstance(node, str):
-        return node
-    if isinstance(node, list):
-        return "".join(extract(x) for x in node)
-    if not isinstance(node, dict):
-        return ""
-    t, c = node.get("type"), node.get("content")
-    if t == "text":
-        return c if isinstance(c, str) else extract(c)
-    if t == "equation_inline":
-        return "$%s$" % c if isinstance(c, str) else ""
-    if t == "equation":
-        return "$$%s$$" % c if isinstance(c, str) else extract(c)
-    if t == "table_body":
-        return c if isinstance(c, str) else extract(c)
-    return extract(c) if c is not None else ""
-
-
 def main():
-    data = json.load(open(SRC, encoding="utf-8"))
+    with open(SRC, encoding="utf-8") as f:
+        data = json.load(f)
     pages = sorted(data["pages"], key=lambda p: p.get("page_idx", 0))
 
     with open(DST, "w", encoding="utf-8", newline="\n") as f:
@@ -48,6 +31,7 @@ def main():
                 if bt in ("header", "page_number", "footer"):
                     continue
                 s = BASE64.sub("[图]", extract(b.get("content", ""))).strip()
+                s = fix_symbols(s, book_page)
                 if s:
                     parts.append(s)
             f.write(json.dumps({

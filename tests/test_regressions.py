@@ -128,6 +128,60 @@ def test_table_chapter_from_table_id():
     assert got["count"] == 9, got["count"]
 
 
+def test_corpus_formula_delimiters_balanced():
+    chunks = [json.loads(line) for line in
+              open(paths.chunks_path("modern-pump-design"), encoding="utf-8")]
+    bad = [c["chunk_id"] for c in chunks if c["text"].count("$$") % 2]
+    assert not bad, bad[:5]
+    for cid in ("pump-guan-2011:13.3:0003", "pump-guan-2011:21.2.3:0006"):
+        c = next(x for x in chunks if x["chunk_id"] == cid)
+        assert c["text"].count("$$") % 2 == 0, cid
+
+
+def test_velocity_nu_fixed_in_ch1_to_3():
+    pages = {p["book_page"]: p["text"] for p in
+             (json.loads(line) for line in
+              open(paths.pages_path("modern-pump-design"), encoding="utf-8"))}
+    for page in (7, 8, 9, 11, 46):
+        assert r"\nu" not in pages[page], page
+    # p10 只剩雷诺数分母的黏度
+    p10 = pages[10]
+    assert p10.count(r"\nu") == 1, p10.count(r"\nu")
+    assert r"\frac { v D } { \nu }" in p10
+    # 黏度定义页原样保留
+    assert r"\nu" in pages[1] and r"\nu" in pages[2] and r"\nu" in pages[4]
+
+
+def test_velocity_nu_fixed_after_chapter_3():
+    chunks = [json.loads(line) for line in
+              open(paths.chunks_path("modern-pump-design"), encoding="utf-8")]
+    by_page = {}
+    for c in chunks:
+        by_page.setdefault(c["book_page"], []).append(c["text"])
+    for page in (82, 228, 252, 277, 284, 285, 301, 302, 456, 500, 501, 528, 529, 586):
+        assert all(r"\nu" not in t for t in by_page.get(page, [])), page
+    # p54 的 Ne 公式：分子是运动黏度、分母是速度
+    p54 = "\n".join(by_page[54])
+    assert r"\frac { \nu } { v L }" in p54
+    assert p54.count(r"\nu") == 1
+    # 黏度/蒸汽/Re 页保留
+    for page in (92, 107, 116, 197, 218, 250, 604, 612):
+        assert any(r"\nu" in t for t in by_page.get(page, [])), page
+
+
+def test_upsilon_and_eta_subscript_fixed():
+    pages = {p["book_page"]: p["text"] for p in
+             (json.loads(line) for line in
+              open(paths.pages_path("modern-pump-design"), encoding="utf-8"))}
+    for page, text in pages.items():
+        assert r"\upsilon" not in text, page
+        assert "\u03c5" not in text, page
+        assert r"\eta _ { \nu }" not in text, page
+    assert r"\eta _ { v }" in pages[515]
+    # 温度变化时的效率换算：原书分子带撇号，OCR 丢失后已补回
+    assert r"\frac{\nu'}{\nu}" in pages[833]
+
+
 def test_close_checks_length():
     assert formulas._close([1.0, 2.0], [1.0, 2.0]) is True
     assert formulas._close([1.0, 2.0], [1.0, 2.0, 3.0]) is False

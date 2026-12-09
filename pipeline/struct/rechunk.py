@@ -13,6 +13,7 @@ import os
 import re
 
 from pipeline.common import book_from_argv, ensure, full_json
+from pipeline.textfix import extract, fix_symbols
 from server.common import paths
 
 B = book_from_argv()
@@ -56,27 +57,6 @@ def fix_terms(s):
 
 def norm_fig(s):
     return CAPTION.sub(lambda m: "%s%s-%s" % (m.group(1), m.group(2), m.group(3)), s)
-
-
-def extract(node):
-    if isinstance(node, str):
-        return node
-    if isinstance(node, list):
-        return "".join(extract(x) for x in node)
-    if not isinstance(node, dict):
-        return ""
-    t, c = node.get("type"), node.get("content")
-    if t == "text":
-        return c if isinstance(c, str) else extract(c)
-    if t == "equation_inline":
-        return "$%s$" % c if isinstance(c, str) else ""
-    if t == "equation":
-        return "$$%s$$" % c if isinstance(c, str) else extract(c)
-    if t in ("image_body", "chart_body"):
-        return ""
-    if t == "table_body":
-        return c if isinstance(c, str) else extract(c)
-    return extract(c) if c is not None else ""
 
 
 # ---------- 句子切分（保护公式/表格/图片不被切断） ----------
@@ -123,7 +103,7 @@ def block_units(block, pdf_page):
             if c.get("type") in BODY_TYPES:
                 body_bb = c.get("bbox")
             elif c.get("type") in CAP_TYPES:
-                cap = extract(c).strip()
+                cap = extract(c, skip_media=True).strip()
         bb = body_bb or block.get("bbox")
         rec = FIGMAP.get((pdf_page,) + tuple(round(float(v), 3) for v in bb)) if bb else None
         ref = "![](%s)" % rec["path"] if rec else "[图]"
@@ -131,21 +111,21 @@ def block_units(block, pdf_page):
         return [{"kind": "figure", "text": txt, "page": book_page}]
 
     if bt == "equation":
-        s = extract(block.get("content", "")).strip()
+        s = extract(block.get("content", ""), skip_media=True).strip()
         s = BASE64.sub("[图]", s)
         if s and not s.startswith("$$"):
             s = "$$%s$$" % s
         return [{"kind": "formula", "text": fix_terms(s), "page": book_page}] if s else []
 
     if bt == "table":
-        s = extract(block.get("content", ""))
+        s = extract(block.get("content", ""), skip_media=True)
         s = BASE64.sub("[图]", s).strip()
         if not s:
             return []
         # 表格整体作为一个单元；若带表题则一并保留
         return [{"kind": "table", "text": fix_terms(norm_fig(s)), "page": book_page}]
 
-    s = extract(block.get("content", ""))
+    s = extract(block.get("content", ""), skip_media=True)
     s = BASE64.sub("[图]", s).strip()
     if not s:
         return []
@@ -258,7 +238,7 @@ def main():
             bt = b.get("type")
             if bt in ("header", "page_number", "footer", "doc_title", "index"):
                 continue
-            txt_probe = extract(b.get("content", ""))[:60]
+            txt_probe = extract(b.get("content", ""), skip_media=True)[:60]
             m = re.match(r"^第\s*(\d+)\s*章\s*(.+)", txt_probe.strip())
             if m and bt == "paragraph_title":
                 close_section()
@@ -280,6 +260,9 @@ def main():
         cs = pack(units, ch, sec, key)
         if not cs:
             continue
+        # 符号修正在装箱之后做：不改变块边界与 chunk_id，只改文本
+        for c in cs:
+            c["text"] = fix_symbols(c["text"], c["book_page"])
         pid = "%s:%s" % (BOOK_ID, key)
         body = "\n\n".join(c["text"] for c in cs)
         parents.append({
