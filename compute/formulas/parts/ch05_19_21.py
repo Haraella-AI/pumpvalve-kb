@@ -6,7 +6,7 @@
 只导出 ``FUNCS``（dict 列表），由 ``compute/formulas/__init__.py`` 的 ``_load_parts()`` 装载；
 本文件不 import formulas.py，避免循环导入。
 
-断言规则（docs/数据/公式.md）
+断言规则（docs/data/formulas.md）
 --------------------------------
 ``examples`` 每个用例的第二个元素必须是**书上印出来的数字**；
 印刷值不在公式页时，第三个元素写印刷值所在页号。

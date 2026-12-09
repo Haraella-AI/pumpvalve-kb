@@ -2,7 +2,7 @@
 
 把服务器上的泵阀设计知识库接进 DSH。**本机不需要 Python，也不存语料**：插件只负责带 token 连远端。
 
-> 装一台新机器：步骤见 [插件安装](../docs/部署/插件安装.md)；想让 Agent 自己装完并带你配置，
+> 装一台新机器：步骤见 [插件安装](../docs/deploy/plugin-install.md)；想让 Agent 自己装完并带你配置，
 > 把仓库根目录 [README](../README.md) 里那段提示词整块发给它。
 
 - 服务器：`server/pump/server.py`（streamable-http + Bearer）
@@ -177,7 +177,7 @@ cwd: '<repo>'
 
 发布插件包：在仓库根目录运行 `python scripts/pack_plugin.py`，产物在 `data/release/plugin/`
 （脚本自带产物校验，失败即非零退出）。上传到 `/srv/pump-kb/plugin/` 的步骤见
-`docs/部署/服务器部署.md` 第 8 节。
+`docs/deploy/server-deploy.md` 第 8 节。
 
 ## 排错
 

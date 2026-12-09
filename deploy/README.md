@@ -3,7 +3,7 @@
 拓扑是两段式：**MCP 服务在服务器，DSH 在本机**。本机不需要 Python，也不存语料。
 
 > 这里是参考实现（Docker / 域名 / 全装）。**已经真实落地过一次的是"无 Docker + 只有 IP + 轻装"**，
-> 逐条命令、期望输出和踩过的坑在同仓的 [服务器部署](../docs/部署/服务器部署.md)——第一次部署
+> 逐条命令、期望输出和踩过的坑在同仓的 [服务器部署](../docs/deploy/server-deploy.md)——第一次部署
 > 建议直接照那份走，本文当作变体参考。
 
 ```
@@ -218,7 +218,7 @@ docker compose up -d --build
 | 401 | `Authorization` 少了 `Bearer ` 前缀，或 token 不一致 |
 | 421 Misdirected Request | 设了 `PUMP_KB_ALLOWED_HOSTS` 但没列上反代转发进来的域名；清空即不校验 Host |
 | 装别的插件报 `ERR_PNPM_TARBALL_READ_LOCAL_TARBALL` | 当初安装本插件用的 `.tgz` 被删除或移动；放回原路径，或先卸载本插件再重装 |
-| `/plugin/...` 404 | 插件包没发布，或 Caddyfile 缺 `/plugin/*` 路由；见[服务器部署](../docs/部署/服务器部署.md)第 8 节 |
+| `/plugin/...` 404 | 插件包没发布，或 Caddyfile 缺 `/plugin/*` 路由；见[服务器部署](../docs/deploy/server-deploy.md)第 8 节 |
 | 连接超时 | 安全组没放行 443；或 Caddy 未启动 |
 | 首次检索很慢（几分钟） | 在下载 2.2 GB 模型；先按“预热模型”拉一次 |
 | 首次检索 40 s | 模型已就绪，仍在加载进内存；之后毫秒级 |

@@ -138,7 +138,7 @@ curl -k -H 'Host: <服务器公网 IP>' https://127.0.0.1/ca.crt | head -1
 
 省略 `-H` 时请求的 Host 为 `127.0.0.1`，无法匹配 `https://<公网 IP>` 站点，Caddy 交由默认的空处理器处理，返回 200 而响应体为 0 字节。
 
-客户端的证书获取与信任配置见 [插件安装](插件安装.md) 第 1 节。已备案域名不应采用本节方案，应改用 `deploy/Caddyfile`（`{$PUMP_KB_DOMAIN}`），由 Caddy 自动申请公网证书，客户端无需额外配置。
+客户端的证书获取与信任配置见 [插件安装](plugin-install.md) 第 1 节。已备案域名不应采用本节方案，应改用 `deploy/Caddyfile`（`{$PUMP_KB_DOMAIN}`），由 Caddy 自动申请公网证书，客户端无需额外配置。
 
 ## 8. 发布插件包
 

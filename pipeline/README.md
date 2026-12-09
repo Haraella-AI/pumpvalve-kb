@@ -65,7 +65,7 @@ python -m pipeline.run --stages figures --pages 141,230
 后缀重新编号；`tables` 给表8-8 的修正值补了 120/210 两个锚点并新增 6 条断言；
 `index` 的分词统一小写。这些都是有意的数据变更，SHA256 不再与旧产物相同。
 
-同日还修复了语料的两类 OCR 问题（见 `pipeline/textfix.py` 与 `docs/数据/语料.md`
+同日还修复了语料的两类 OCR 问题（见 `pipeline/textfix.py` 与 `docs/data/corpus.md`
 的「修复记录」）：`equation_inline` 内容已带 `$` 时不再二次包裹（`$$` 不成对
 从 2 降到 0）；速度符号 `\nu`、`\upsilon`/`υ` 按上下文改回 `v`（p54 的 Ne 公式
 保留分子黏度），`η_ν` 改 `η_v`，p833 温度换算补回分子撇号 `ν'/ν`。`\nu` 由 104 处降至 24 处，余下均为黏度、

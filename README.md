@@ -15,42 +15,28 @@
 
 服务端已部署，客户端仅需安装一个 DSH 插件，不需要 Python 环境，不保存语料与索引。
 
-将下列内容发送给 Agent，并填入实际参数：
+将下列内容发送给 Agent，并填入实际参数。步骤与故障处理由它从手册读取，提示词只保留参数与不可自行简化的约束：
 
 ```text
-请在本机安装「泵阀知识库」DSH 插件。服务端已部署完成，无需改动服务器；本机不需要克隆 GitHub 仓库。
+请在本机安装「泵阀知识库」DSH 插件：按手册执行安装与验收，完成后报告结果。
+手册：https://raw.githubusercontent.com/Haraella-AI/pumpvalve-kb/main/docs/deploy/plugin-install.md
 
 服务器地址：https://<服务器 IP>/mcp
 访问令牌：<PUMP_KB_TOKEN>
 根证书 SHA-256：<指纹>
 插件包地址：https://<服务器 IP>/plugin/pump-kb-mcp-connection.tgz
 
-步骤：
-1. 纯 IP 部署时，先取回根证书并核对指纹：
-   mkdir -p ~/.dsh/pki
-   curl -k https://<服务器 IP>/ca.crt -o ~/.dsh/pki/pump-kb-ca.crt
-   设置 NODE_EXTRA_CA_CERTS 指向该文件，然后重启 DSH。
-2. 下载插件包与 SHA256SUMS，核对哈希；两者都应通过同一服务器的 HTTPS 获取。
-   存到 ~/.dsh/plugin-packages/，不要放 Downloads。
-3. 在 DSH 插件页用「Add plugin / 添加插件」粘贴 .tgz 的绝对路径安装。
-   不要选择「本地目录」，那会生成 link: 依赖。
-4. 在插件配置页填写服务地址与访问令牌，按「验收」一节自测并报告结果。
-
-约束：
-- 必须用 .tgz 复制安装；安装后 Source 应为 file:...tgz，不能是 link:。
-- 下载的 .tgz 安装后不得删除或移动：profile 的依赖指向它的绝对路径，删掉后
-  DSH 再装或卸任何插件都会报 ERR_PNPM_TARBALL_READ_LOCAL_TARBALL。
-- 访问令牌不得写入配置文件，不得提交至版本库。
-- 出现错误时先查 docs/部署/插件安装.md 的「常见故障对照」（本机没有仓库时向部署者索取该文档）；无法解决时报告现象，不得重复执行同一命令。
+硬性约束：不得用「本地目录」安装（会记成 link: 依赖，重启即失效）；.tgz 装完不得删除或移动（否则后续插件操作报 ERR_PNPM_TARBALL_READ_LOCAL_TARBALL）；令牌只填值，不写入配置文件、不提交版本库。需要我在界面上点击的步骤，先给出点击路径；手册读取失败时向我索取，不要凭推测操作。
 ```
 
 参数说明：
 
 - **访问令牌**由部署者提供，存放于服务器 `/etc/pumpvalve-kb.env` 的 `PUMP_KB_TOKEN`。
-- **根证书 SHA-256** 仅在使用纯 IP 与 Caddy 内部 CA 时需要；若服务端使用备案域名与公网证书，删除该行及第 1 步。
+- **根证书 SHA-256** 仅在使用纯 IP 与 Caddy 内部 CA 时需要；若服务端使用备案域名与公网证书，删除该行并跳过手册第 1 节。
 - **插件包哈希**取自服务器 `/plugin/SHA256SUMS`，用于确认下载完整、未被中间环节改坏；哈希与包同源，不构成来源凭证（来源由服务器地址与 CA 指纹保证）。
-- 手工安装步骤见 [插件安装](docs/部署/插件安装.md)。
+- **手册地址**用 `raw.githubusercontent.com`：该地址返回纯文本，Agent 可直接抓取；GitHub 的 `blob` 页面是脚本外壳，抓到的是导航而非正文。路径为纯 ASCII，粘贴与抓取都不必转义；同样的内容也见 [插件安装](docs/deploy/plugin-install.md)，供人阅读。
+- **为何只留三条约束**：完整步骤写进提示词，会与手册分叉——手册能改，提示词不会跟着改。故步骤、验收与故障表只维护在手册一处，提示词只保留三条一旦漏读便无法挽回的约束。
 
 ## 文档
 
-文档索引见 [docs/README.md](docs/README.md)，按部署、接入、数据三类组织。服务端自建见 [服务器部署](docs/部署/服务器部署.md)。
+文档索引见 [docs/README.md](docs/README.md)，按部署、接入、数据三类组织。服务端自建见 [服务器部署](docs/deploy/server-deploy.md)。
