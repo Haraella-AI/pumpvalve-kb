@@ -1,6 +1,6 @@
 # 服务器部署
 
-本文档依据一次真实部署整理，按顺序执行可得到 `/healthz` 返回正常、7 个工具均可调用的实例。
+本文档依据一次真实部署整理，按顺序执行可得到 `/healthz` 返回正常、8 个工具均可调用的实例。
 
 | 项目 | 取值 |
 |---|---|
@@ -73,7 +73,7 @@ sudo -u pumpkb /opt/pumpvalve-kb/.venv/bin/python -m server.pump.server --check
 
 自检应输出全部为 OK（轻量档下 `sentence_transformers` 与 `model` 两项为 WARN）且退出码为 0。其中 `pages 859 行`、`chunks 1851 行`、`index:bm25`、`compute:tables 54 张（本书）`、`compute:formulas 94 条（本书）` 为硬性指标。
 
-`kb_version` 是语料（含 `book.yaml`、`pages.jsonl`、`chunks`、`sections`、`figures.jsonl`）、系数表与公式代码的内容哈希，形如 `2.1.0+d-1a2b3c4d5e`，判据是退出码而非具体取值。`server/common/version.py` 在哈希前把行尾归一成 LF，因此经 Windows 工作区打包上传（CRLF）与直接克隆（LF）算出的值相同（`.gitattributes` 也统一为 LF）。
+`kb_version` 是语料（含 `book.yaml`、`pages.jsonl`、`chunks`、`sections`、`figures.jsonl`）、系数表与公式代码的内容哈希，形如 `2.2.0+d-1a2b3c4d5e`，判据是退出码而非具体取值。`server/common/version.py` 在哈希前把行尾归一成 LF，因此经 Windows 工作区打包上传（CRLF）与直接克隆（LF）算出的值相同（`.gitattributes` 也统一为 LF）。
 
 ## 6. 配置令牌与服务单元
 
@@ -180,7 +180,7 @@ curl --cacert $HOME/.dsh/pki/pump-kb-ca.crt https://<服务器 IP>/healthz
 curl --cacert $HOME/.dsh/pki/pump-kb-ca.crt https://<服务器 IP>/plugin/SHA256SUMS
 # 最后一条打印两行哈希才算发布成功；404 说明第 8 节还没做或 Caddyfile 缺 /plugin/*
 
-# 或运行仓库的验收脚本，覆盖全部 7 个工具与内联 PNG
+# 或运行仓库的验收脚本，覆盖全部 8 个工具与内联 PNG
 PUMP_KB_URL=https://<服务器 IP>/mcp PUMP_KB_TOKEN=<token> \
   SSL_CERT_FILE=$HOME/.dsh/pki/pump-kb-ca.crt python tests/test_http.py
 ```

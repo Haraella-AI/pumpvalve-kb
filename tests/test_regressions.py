@@ -24,8 +24,7 @@ TMP.mkdir(parents=True, exist_ok=True)
 
 def test_figure_never_matches_by_substring():
     """图3-2 不存在时必须报未找到，不能返回图3-20。"""
-    d, err = S._book_or_error("", S._figures)
-    assert not err
+    d = S._figures("modern-pump-design")
     fig, candidates = S._fig_lookup(d, "图3-2")
     assert fig is None and not candidates, (fig, candidates)
     fig, _ = S._fig_lookup(d, "图3-20")
@@ -36,7 +35,7 @@ def test_figure_never_matches_by_substring():
 
 
 def test_figure_tool_returns_error_not_wrong_image():
-    res = S.get_figure("图3-2")
+    res = S.get_figure("modern-pump-design", "图3-2")
     payload = json.loads(res[0].text)
     assert payload.get("error") == "未找到该图", payload
     assert not [b for b in res if getattr(b, "type", "") == "image"]
@@ -44,7 +43,7 @@ def test_figure_tool_returns_error_not_wrong_image():
 
 def test_table_negative_key_rejected():
     try:
-        KB.lookup("t8_9_k", -5, "电动机")
+        KB.lookup("modern-pump-design:t8_9_k", -5, "电动机")
     except ValueError:
         pass
     else:
@@ -53,18 +52,18 @@ def test_table_negative_key_rejected():
 
 def test_table_column_prefix_ambiguous():
     try:
-        KB.lookup("t8_1_inlet", 100, "单级")
+        KB.lookup("modern-pump-design:t8_1_inlet", 100, "单级")
     except KeyError as e:
         assert "不唯一" in str(e)
     else:
         raise AssertionError("'单级' 同时命中流速/流量，必须报歧义")
-    assert KB.lookup("t8_1_inlet", 100, "单级流量")["value"] == 100
+    assert KB.lookup("modern-pump-design:t8_1_inlet", 100, "单级流量")["value"] == 100
 
 
 def test_deta_interpolation_boundary():
     """表8-8 的 120/210 锚点补上后，边界不再跨空档插值。"""
-    assert KB.lookup("t8_8_deta", 115)["value"] == 0.3
-    assert KB.lookup("t8_8_deta", 210.1)["value"] == 0.003
+    assert KB.lookup("modern-pump-design:t8_8_deta", 115)["value"] == 0.3
+    assert KB.lookup("modern-pump-design:t8_8_deta", 210.1)["value"] == 0.003
     assert KB.ENGINES["modern-pump-design"].efficiency(100, 115, "sub_lower")["delta_pct"] == 0.3
 
 
@@ -118,14 +117,39 @@ def test_index_legacy_flat_only_for_its_owner():
 
 
 def test_read_page_rejects_non_integer():
-    out = json.loads(S.read_page(87.9))
+    out = json.loads(S.read_page("modern-pump-design", 87.9))
     assert "整数" in out["error"], out
 
 
+def test_read_page_accepts_front_matter():
+    """前置页在语料里是 0 或负数：检索结果给什么页码，read_page 就该能读什么。
+
+    search_book 会命中前置页（book_page=-11…0），把它们一律当非法输入会让模型
+    拿到一个死胡同；是否存在于语料由 pages.jsonl 决定，不由符号决定。
+    """
+    out = json.loads(S.read_page("modern-pump-design", -11))
+    assert out["book_page"] == -11 and out["text"], out
+    out0 = json.loads(S.read_page("modern-pump-design", 0))
+    assert out0["book_page"] == 0 and out0["text"], out0
+
+
+def test_section_text_reports_missing_chunks():
+    """sections.jsonl 的 chunk_ids 指向不存在的块时，_section_text 必须记下来。
+
+    静默跳过的后果是"这一节看起来只有这么长"，比报错更难查。
+    """
+    rec = {"section_id": "modern-pump-design:__missing__",
+           "chunk_ids": ["modern-pump-design:nope:0000"]}
+    s = S._section_text("modern-pump-design", rec)
+    assert s["missing"] == ["modern-pump-design:nope:0000"], s
+    assert s["text"] == "" and s["pages"] == [], s
+
+
 def test_table_chapter_from_table_id():
-    """章节筛选靠 t{章}_ 前缀，不再依赖本书的页段硬编码。"""
-    got = S._list_tables("", "第22章")
-    assert got["count"] == 9, got["count"]
+    """章分组靠 local_id 的 t{章}_ 前缀，不再依赖本书的页段硬编码。"""
+    got = S._list_tables("")
+    by_ch = {(c["book"], c["chapter"]): c["count"] for c in got["chapters"]}
+    assert by_ch[("modern-pump-design", "第22章")] == 9, by_ch
 
 
 def test_corpus_formula_delimiters_balanced():

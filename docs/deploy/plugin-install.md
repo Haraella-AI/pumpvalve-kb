@@ -170,7 +170,7 @@ PUMP_KB_URL=https://<服务器 IP>/mcp PUMP_KB_TOKEN=<token> \
   SSL_CERT_FILE=$HOME/.dsh/pki/pump-kb-ca.crt python tests/test_http.py
 ```
 
-脚本依次探测 `/healthz`、验证未携带令牌时返回 401、列出 7 个工具、执行 `calculate` 与 `lookup_table`、获取插图并校验 PNG 文件头，最后一行输出 `通过` 即为成功。
+脚本依次探测 `/healthz`、验证未携带令牌时返回 401、列出 8 个工具、执行 `calculate` 与 `lookup_table`、获取插图并校验 PNG 文件头，最后一行输出 `通过` 即为成功。
 
 也可调用 `list_mcp_resources(server="pump")`，能够返回结果（即使为空列表）即表示连接正常。
 

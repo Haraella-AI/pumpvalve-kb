@@ -39,11 +39,12 @@
 5. 重启服务。`search_book` 会自动把新书纳进来，结果里用 `book` 字段区分。
 
 **客户端不用动。** 重启后自动生效的有：开场白里的书目清单、`search_book` 的 `books`
-字段、`read_page` / `get_figure` 的跨书定位。DSH 插件一行都不用改，
+字段、`read_page` / `get_figure` 的 `book` 校验。DSH 插件一行都不用改，
 也不用重装——它只描述能力，不描述馆藏。
 
-多本书之后，同一个印刷页码或图号可能在两本书里都存在。此时不传 `book` 会返回 `candidates`
-要求指定；传了 `book` 就只查那一本。**不要**靠先来后到去猜。
+页码、图号只在书内唯一，所以 `read_page` / `get_figure` 必须带 `book`；公式 id 与
+表号对外一律带书目前缀（`<book>:<id>`），`calculate` / `lookup_table` 据此解析，
+不需要再传 `book`。**不要**靠先来后到去猜。
 
 ## 为什么缺字段要直接报错
 

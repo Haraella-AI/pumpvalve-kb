@@ -7,8 +7,8 @@
 
 - 服务器：`server/pump/server.py`（streamable-http + Bearer）
 - 语料：由服务器决定——`search_book` 的 `books` 字段能看到本次检索覆盖的书
-- 计算：`list_formulas` 与 `list_tables` 报多少就有多少
-- 工具：7 个，命名空间 `mcp__pump__*`
+- 计算：检索结果与整页都带 `scripted`（本页已脚本化的公式 / 表），有多少就有多少
+- 工具：8 个，命名空间 `mcp__pump__*`
 
 ## 收录哪些书
 
@@ -22,9 +22,10 @@
 | 调一次 `search_book` | 返回里的 `books` 列出本次检索覆盖的 slug |
 | 看任意一条检索结果 | `book` 字段就是出处，`read_page` / `get_figure` 可把它传回去 |
 
-多本书时，`read_page` / `get_figure` 不传 `book` 会先查默认书，默认书没有该项则找
-**唯一**含它的那本；同一页码/图号在多本书里都有时会返回 `candidates` 要求指定，
-不会替你猜。出处随文括注书名与页码，如「（《现代泵理论与设计》第249页）」，不设文末清单。
+页码与图号只在书内唯一，所以 `read_page` / `get_figure` 的 `book` 是必填的，取自
+检索结果的 `book` 字段（也接受书名）；同一本书内重复图号会返回 `candidates`。
+公式 id 与表号带书目前缀（`<book>:<id>`），`calculate` / `lookup_table` 不再单独传书。
+出处随文括注书名与页码，如「（《现代泵理论与设计》第249页）」，不设文末清单。
 
 
 ## 提供的工具
@@ -33,18 +34,19 @@
 
 | 工具 | 作用 |
 |---|---|
-| `mcp__pump__search_book` | 混合检索（向量 + BM25 + RRF），返回子块与父节，可按学科 `scope` 收窄 |
-| `mcp__pump__read_page` | 读取指定书页码的整页原文 |
-| `mcp__pump__get_figure` | 按图号取插图：**图片本身随结果返回**，题注与页码同时给出 |
+| `mcp__pump__search_book` | 混合检索（向量 + BM25 + RRF），返回命中片段，带该页的 `scripted`，可按学科 `scope` 收窄 |
+| `mcp__pump__read_page` | 读取某本书的某一页原文（可按 `offset`/`limit` 续读），带该页已脚本化的公式与表 |
+| `mcp__pump__read_section` | 读取某一节的全文（由 chunk 拼全，按 `[第N页]` 标注），带本节各页的可算资产 |
+| `mcp__pump__get_figure` | 按书 + 图号取插图：**图片本身随结果返回**，题注与页码同时给出 |
 
 **计算**
 
 | 工具 | 作用 |
 |---|---|
-| `mcp__pump__list_formulas` | 列出可算公式（章节索引 / 按章 / 按关键词），带参数名与单位 |
-| `mcp__pump__calculate` | 调用公式，返回数值 + 单位 + 书页码 + 原式 |
-| `mcp__pump__list_tables` | 列出系数表 |
-| `mcp__pump__lookup_table` | 按表查值（区间 / 插值 / 精确），带页码与勘误警告 |
+| `mcp__pump__search_formulas` | 跨书按关键词查可算公式（空 `query` 回章节索引），带全局 id 与参数名 |
+| `mcp__pump__calculate` | 用全局 id 调用公式，返回数值 + 单位 + 书页码 + 原式 |
+| `mcp__pump__search_tables` | 跨书按关键词查系数表（空 `query` 回章节索引） |
+| `mcp__pump__lookup_table` | 用全局 id 查表（区间 / 插值 / 精确），带页码与勘误警告 |
 
 计算类工具的设计意图：**不让模型照着检索到的公式文本心算**。书上的印刷值本身可能印错
 （p692 的 pv 印成 4.68，实为 4.61），工具返回值才是准的。
@@ -129,7 +131,7 @@
 | 服务端变化 | 插件 | 说明 |
 |---|---|---|
 | 新增一本书 | 不改 | 书目与工具清单都由服务端下发；插件文案写的是能力，不是馆藏 |
-| 新增 / 删除工具 | 不改 | 服务端的工具列表通知会刷新注册；7 个变 8 个不需要动这里 |
+| 新增 / 删除工具 | 不改 | 服务端的工具列表通知会刷新注册；8 个变 9 个不需要动这里 |
 | 工具增删参数 | 不改 | input schema 随工具定义下发 |
 | 升级 MCP 协议版本 | 不改 | SDK 优先 `2026-07-28`，自动回退旧修订 |
 | 重启、换容器、滚动升级 | 不改 | 连接由 MCP 管理器托管，断线自动重连 |
@@ -143,7 +145,7 @@
 与已配置的权限规则全部作废。多套环境请另装一个包、用不同的 `serverName`。
 
 服务端版本与数据版本会随 `calculate` / `lookup_table` 的 `kb_version` 回传（形如
-`2.1.0+d-1a2b3c4d5e`）。两台机器报出不同的值，说明数据版本不一致，而不是插件坏了。
+`2.2.0+d-1a2b3c4d5e`）。两台机器报出不同的值，说明数据版本不一致，而不是插件坏了。
 
 ## 验证
 
@@ -156,8 +158,8 @@ PUMP_KB_URL=https://<你的服务器>/mcp PUMP_KB_TOKEN=<token> \
 在 DSH 里问"离心泵汽蚀余量怎么计算"，应看到一次 `mcp__pump__search_book` 调用，回答在句中
 括注「（《现代泵理论与设计》5.5 节，第 93 页）」，不在文末另设出处清单。
 
-再问"90 m³/h、扬程 50 m 的单级泵，配多大电机"，应看到
-`list_formulas` → `calculate(shaft_power)` → `lookup_table(t8_9_k)` → `calculate(motor_power)`
+再问"90 m³/h、扬程 50 m 的单级泵，配多大电机"，应看到 `search_book` → `read_page`（p247 的
+`scripted` 同时给出 `shaft_power`、`motor_power` 与 `t8_9_k`）→ `calculate` / `lookup_table`
 的调用序列，且每一步都带页码。
 
 问"图6-26 那条曲线说明什么"，`get_figure` 会把图片直接带回对话里，不需要访问服务器文件系统。

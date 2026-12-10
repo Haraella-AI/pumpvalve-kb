@@ -13,7 +13,7 @@
 
 | 文档 | 适用场景 |
 |---|---|
-| [MCP 接口](integration/mcp-api.md) | 了解 7 个工具的参数与返回值、服务端强制的回答规则、HTTP 服务形态 |
+| [MCP 接口](integration/mcp-api.md) | 了解 8 个工具的参数与返回值、服务端强制的回答规则、HTTP 服务形态 |
 
 ## 数据
 
@@ -45,7 +45,7 @@ bash scripts/bootstrap.sh light
 | `books/` | 语料。一本书一个目录，含 `pages/`、`sections/`、`chunks/`、`figures/`、`tables/`；原始 PDF 不纳入版本库 |
 | `pipeline/` | 离线建库，按阶段分为 `parse/`、`struct/`、`index/`、`figures/`、`tables/`、`qa/`，运行需要 MinerU 与 GPU |
 | `compute/` | 可执行知识资产。通用机制在 `kernel/`；**一本书一个目录** `compute/<slug>/`，自带引擎实例与数据（公式 94 条、系数表 54 张），书归属由目录名派生，`compute/__init__.py` 负责跨书派发。纯 Python 实现，不依赖服务端或模型 |
-| `server/` | 在线 MCP 服务，含 `common/`（数据加载、分词、版本、启动预检）与 `pump/`（7 个工具） |
+| `server/` | 在线 MCP 服务，含 `common/`（数据加载、分词、版本、启动预检）与 `pump/`（8 个工具） |
 | `plugin/` | DSH 插件包，含清单、连接配置、中英文案与图标 |
 | `deploy/` | 部署文件，含 `Dockerfile`、`docker-compose.yml`、`Caddyfile*`、`pump-kb.service` |
 | `data/` | 构建产物，不纳入版本库，含 `index/`、`models/`、`work/` |

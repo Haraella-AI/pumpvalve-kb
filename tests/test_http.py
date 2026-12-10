@@ -74,10 +74,10 @@ async def main() -> int:
                 print("server:", init.server_info.name, init.server_info.version)
                 tools = (await s.list_tools()).tools
                 print("tools:", [t.name for t in tools])
-                assert len(tools) == 7
+                assert len(tools) == 8
 
                 res = await s.call_tool("calculate", {
-                    "formula_id": "pipeline_velocity",
+                    "formula_id": "modern-pump-design:pipeline_velocity",
                     "params": {"q_m3s": 0.025, "d_m": 0.1}})
                 for block in res.content:
                     txt = getattr(block, "text", "")
@@ -87,7 +87,8 @@ async def main() -> int:
                         break
 
                 res = await s.call_tool("lookup_table", {
-                    "table_id": "t8_9_k", "key": 90, "column": "电动机"})
+                    "table_id": "modern-pump-design:t8_9_k", "key": 90,
+                    "column": "电动机"})
                 for block in res.content:
                     txt = getattr(block, "text", "")
                     if txt:
@@ -95,8 +96,20 @@ async def main() -> int:
                         print("lookup_table ->", d["value"], "|", d["cite"])
                         break
 
+                # 页码只在书内唯一：read_page / get_figure 必须带 book
+                res = await s.call_tool("read_page", {
+                    "book": "modern-pump-design", "book_page": 247})
+                page = None
+                for block in res.content:
+                    txt = getattr(block, "text", "")
+                    if txt:
+                        page = json.loads(txt)
+                        break
+                assert page["scripted"]["formulas"], "p247 应带已脚本化的公式"
+
                 # 生产形态下图片必须能到本机：这是 get_figure 内联的意义
-                res = await s.call_tool("get_figure", {"fig_id": "图6-26"})
+                res = await s.call_tool("get_figure", {
+                    "book": "modern-pump-design", "fig_id": "图6-26"})
                 imgs = [b for b in res.content if getattr(b, "type", "") == "image"]
                 assert imgs, "HTTP 下 get_figure 应内联图片"
                 raw = base64.b64decode(imgs[0].data)

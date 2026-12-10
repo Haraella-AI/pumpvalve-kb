@@ -1,14 +1,22 @@
 # -*- coding: utf-8 -*-
-"""计算资产总入口：发现各书引擎，按 id 跨书解析。
+"""计算资产总入口：发现各书引擎，按全局 id 跨书解析。
 
 一本书 = ``compute/<slug>/`` 一个目录，自带引擎实例与数据（见目录下的
 ``__init__.py``）。本模块不实现任何计算，只做三件事：
 
 1. 发现在装的书目，逐一装载；某本书装载失败只把它记进 ``UNAVAILABLE``，
    不影响其他书。
-2. 按表号 / 公式 id 解析到具体某本书。两本书重名且没指定 book 时抛
-   :class:`compute.kernel.Ambiguous`，附候选书目，绝不替调用方挑一本。
+2. 把表号 / 公式 id 统一成**全局 id** ``<book>:<local_id>``（如
+   ``modern-pump-design:t8_9_k``），并据此解析到具体某本书。
 3. 提供与具体书无关的统一入口（calculate / lookup / list_* / selftest）。
+
+为什么 id 要带书目前缀
+----------------------
+表号与公式 id 只在书内唯一，页码也是。若对外只给短 id，调用方就必须额外
+说明"是哪本书"，而派发层只能在几本书之间猜——那正是错的来源。把书目前缀
+写进 id 之后，一个 id 自己就说明了归属：前缀缺失是明确的调用错误，前缀
+不认识也是明确的错误，没有"挑一本"的余地。前缀就是 ``book.yaml`` 的
+slug，和检索结果的 ``book`` 字段、``read_page`` 的 ``book`` 参数同名同值。
 
 **调用方受限书目**：服务端只该看到 ``books/*/book.yaml`` 里 applies_to 覆盖的
 书。计算层不读 book.yaml（那是 server 的事），所以每个入口都接受可选的
@@ -21,7 +29,7 @@ from __future__ import annotations
 import importlib.util
 import os
 
-from .kernel import Ambiguous, Engine  # noqa: F401  re-export 方便调用方
+from .kernel import Engine  # noqa: F401  re-export 方便调用方
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RESERVED = {"kernel", "__pycache__"}
@@ -75,6 +83,26 @@ def engine(slug: str) -> Engine:
                    + (f"；装载失败：{UNAVAILABLE[slug]}" if slug in UNAVAILABLE else ""))
 
 
+# ---------------------------------------------------------------- 全局 id
+def gid(book: str, local: str) -> str:
+    """<book>:<local_id>。"""
+    return f"{book}:{local}"
+
+
+def split_gid(value: str) -> tuple:
+    """全局 id → (book, local_id)；没有前缀时 book 为空串。"""
+    book, sep, local = str(value or "").partition(":")
+    if not sep:
+        return "", str(value or "")
+    return book.strip(), local.strip()
+
+
+def _no_prefix(value: str, kind: str) -> KeyError:
+    example = next(iter(ENGINES), "<book>")
+    return KeyError(
+        f"{kind} id {value!r} 缺少书目前缀，应为 <book>:<id>（如 {example}:{value}）")
+
+
 # ---------------------------------------------------------------- 解析
 def _pool(books=None) -> list:
     """本次调用允许的书引擎。``books`` 为空表示不设限。"""
@@ -96,75 +124,74 @@ def _restricted(book: str, pool: list, books=None) -> Engine:
     return ENGINES[book]
 
 
-def _candidates(kind: str, name: str, hits: list):
-    """多本命中：有 book 直取，否则抛歧义。"""
-    if len(hits) == 1:
-        return hits[0]
-    raise Ambiguous(kind, name, [e.slug for e in hits])
+def resolve_table(table_id: str, books=None):
+    """(引擎, 表) —— table_id 必须是 ``<book>:<local_id>``。"""
+    book, local = split_gid(table_id)
+    if not book:
+        raise _no_prefix(table_id, "表")
+    eng = _restricted(book, _pool(books), books)
+    return eng, eng.table(local)
 
 
-def resolve_table(table_id: str, book: str = "", books=None):
-    """(引擎, 表) —— 表号只在书内唯一。"""
-    pool = _pool(books)
-    if book:
-        eng = _restricted(book, pool, books)
-        return eng, eng.table(table_id)
-    hits = [e for e in pool if table_id in e.tables]
-    if not hits:
-        raise KeyError(f"未知表 {table_id}，可用："
-                       f"{', '.join(sorted({t['table_id'] for e in pool for t in e.tables.list()}))}")
-    eng = _candidates("表", table_id, hits)
-    return eng, eng.table(table_id)
-
-
-def resolve_formula(formula_id: str, book: str = "", books=None):
-    """(引擎, 公式) —— 公式 id 只在书内唯一。"""
-    pool = _pool(books)
-    if book:
-        eng = _restricted(book, pool, books)
-        return eng, eng.formula(formula_id)
-    hits = [e for e in pool if formula_id in e.formulas]
-    if not hits:
-        raise KeyError(f"未知公式 {formula_id}")
-    eng = _candidates("公式", formula_id, hits)
-    return eng, eng.formula(formula_id)
+def resolve_formula(formula_id: str, books=None):
+    """(引擎, 公式) —— formula_id 必须是 ``<book>:<local_id>``。"""
+    book, local = split_gid(formula_id)
+    if not book:
+        raise _no_prefix(formula_id, "公式")
+    eng = _restricted(book, _pool(books), books)
+    return eng, eng.formula(local)
 
 
 # ---------------------------------------------------------------- 统一入口
-def calculate(formula_id: str, book: str = "", books=None, **params) -> dict:
-    eng, _ = resolve_formula(formula_id, book, books)
-    return eng.calculate(formula_id, **params)
+def globalize(out: dict, formula_id: str) -> dict:
+    """把引擎结果里的 id 改写成全局 id：公式 id 与内部查表的表号。
+
+    引擎只认本书短 id，对外一律 ``<book>:<local_id>``。服务端与本模块的
+    :func:`calculate` 都走这里，避免各拼一遍后漂移。
+    """
+    out["formula_id"] = formula_id
+    # 公式内部查表拿到的系数也要带全局 id，调用方才能脱离上下文复现
+    out["lookups"] = [dict(l, table_id=gid(l["book"], l["table_id"]))
+                      for l in out.get("lookups") or []]
+    return out
 
 
-def lookup(table_id: str, key, column=None, book: str = "", books=None) -> dict:
-    eng, _ = resolve_table(table_id, book, books)
-    return eng.lookup(table_id, key, column)
+def calculate(formula_id: str, books=None, **params) -> dict:
+    eng, _ = resolve_formula(formula_id, books)
+    return globalize(eng.calculate(split_gid(formula_id)[1], **params), formula_id)
 
 
-def list_formulas(book: str = "", books=None, with_params: bool = False) -> list:
-    """所有书的公式摘要，带 book；book 为空时列全部。
+def lookup(table_id: str, key, column=None, books=None) -> dict:
+    eng, _ = resolve_table(table_id, books)
+    out = eng.lookup(split_gid(table_id)[1], key, column)
+    out["table_id"] = table_id
+    return out
+
+
+def list_formulas(books=None, with_params: bool = False) -> list:
+    """所有书的公式摘要，条目带全局 id 与 local_id。
 
     ``with_params=True`` 时逐条附上参数签名（``q_m3s``、``n_rpm=2950``）。服务端
-    的 list_formulas 需要它才能告诉模型怎么调；不给就只剩 id，模型只能猜参数名。
+    的 scripted / search_formulas 需要它才能告诉模型怎么调。
     """
     out = []
     for eng in _pool(books):
-        if book and eng.slug != book:
-            continue
         for f in eng.list_formulas():
-            item = dict(f, book=eng.slug)
+            item = dict(f, book=eng.slug, local_id=f["id"], id=gid(eng.slug, f["id"]))
             if with_params:
                 item["params"] = eng.signature(f["id"])
             out.append(item)
     return out
 
 
-def list_tables(book: str = "", books=None) -> list:
+def list_tables(books=None) -> list:
+    """所有书的表摘要，条目带全局 table_id 与 local_id。"""
     out = []
     for eng in _pool(books):
-        if book and eng.slug != book:
-            continue
-        out.extend(eng.list_tables())
+        for t in eng.list_tables():
+            out.append(dict(t, book=eng.slug,
+                            local_id=t["table_id"],
+                            table_id=gid(eng.slug, t["table_id"])))
     return out
 
 

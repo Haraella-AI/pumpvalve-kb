@@ -4,7 +4,7 @@
 覆盖三件事：
   1. 本书 54 张系数表：结构不变量 + 196 条单表断言 + 12 条组合断言
   2. 本书 94 个公式：159 条印刷值回归
-  3. 轻装检索能返回结果，且父节上下文接得上
+  3. 轻装检索能返回结果（片段带出处）
 
     python tests/test_compute.py
 """
@@ -42,12 +42,23 @@ def test_search_light():
     hits = s.search("离心泵汽蚀余量怎么计算", 3)
     assert len(hits) == 3
     assert all(h["chunk"]["book_page"] for h in hits)
-    assert hits[0]["parent_text"], "父节上下文为空"
 
 
 def test_criteria():
-    assert KB.calculate("seal_pv_check", p_mpa=0.48, v_mps=9.6,
+    assert KB.calculate("modern-pump-design:seal_pv_check", p_mpa=0.48, v_mps=9.6,
                         pair="SiC-石墨")["verdict"] == "合格"
+
+
+def test_calculate_globalizes_lookups():
+    """公式内部查表的系数也要带全局 id——调用方才能脱离上下文复现。
+
+    服务端与 compute.calculate 走的是同一个 globalize()，这里直接盯住计算层：
+    以前这段只在服务端实现并测试，compute 那份等于没人跑。
+    """
+    out = KB.calculate(f"{BOOK}:motor_power", P_kW=16.24, drive="直联传动")
+    assert out["formula_id"] == f"{BOOK}:motor_power"
+    assert [l["table_id"] for l in out["lookups"]] == [
+        f"{BOOK}:t8_9_k", f"{BOOK}:t8_10_eta_t"], out["lookups"]
 
 
 def test_kb_version():

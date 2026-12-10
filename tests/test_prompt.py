@@ -2,7 +2,7 @@
 """提示词回归：体积上限 + 点名的工具 / 公式 / 表必须真实存在。
 
 这两件事都会静默坏掉：提示词超出 DSH 的上限，整个连接起不来（不是截断，
-7 个工具一起消失）；提示词里写错一个 formula_id，模型会照着调，然后失败。
+8 个工具一起消失）；提示词里写错一个 formula_id，模型会照着调，然后失败。
 所以它们必须在提交时就被测出来，而不是等用户报「工具怎么没了」。
 
 不需要向量模型，秒级完成：
@@ -29,7 +29,8 @@ LIMIT = 16 * 1024
 
 # 提示词里以「字段名」出现、既不是工具也不是公式 / 表 id 的标识符。
 FIELDS = {"formula_id", "table_id", "book_page", "book_title", "table_title",
-          "fig_id", "lookups", "scope", "params"}
+          "fig_id", "lookups", "scope", "params", "next_offset", "total_chars",
+          "by_book", "local_id", "section_id"}
 
 _TOOLS = None
 
@@ -58,7 +59,11 @@ def test_gate_comes_first():
 def test_named_ids_exist():
     """提示词点名的每个 x_y 形式标识符，必须是真工具、真公式或真表。"""
     text = S.INSTRUCTIONS
-    known = tool_names() | {f["id"] for f in KB.list_formulas()} | {t["table_id"] for t in KB.list_tables()}
+    known = (tool_names()
+             | {f["id"] for f in KB.list_formulas()}
+             | {f["local_id"] for f in KB.list_formulas()}
+             | {t["table_id"] for t in KB.list_tables()}
+             | {t["local_id"] for t in KB.list_tables()})
     for name in re.findall(r"\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b", text):
         if name in FIELDS:
             continue
@@ -70,7 +75,7 @@ def test_criteria_go_through_calculate():
     text = S.INSTRUCTIONS
     for name in ("seal_pv_check", "shaft_safety_check"):
         assert name not in tool_names(), "%s 不该是工具名" % name
-    assert 'formula_id="seal_pv_check"' in text, "判据公式必须写明经 calculate 调"
+    assert 'formula_id="<book>:seal_pv_check"' in text, "判据公式必须写明经 calculate 调"
 
 
 def test_no_short_codes():
@@ -90,7 +95,7 @@ def test_figure_refs_exist():
 def test_table_refs_exist():
     """表8-2 这类引用：要么可查（tX_Y_*），要么书里真有这张表。"""
     for ch, no in sorted(set(re.findall(r"表\s*(\d+)\s*-\s*(\d+)", S.INSTRUCTIONS))):
-        if any(t.startswith("t%s_%s_" % (ch, no)) for t in {x["table_id"] for x in KB.list_tables()}):
+        if any(t.startswith("t%s_%s_" % (ch, no)) for t in {x["local_id"] for x in KB.list_tables()}):
             continue
         assert _book_has(ch, no), "表%s-%s 既不可查，书里也没有" % (ch, no)
 

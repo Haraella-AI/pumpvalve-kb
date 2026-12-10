@@ -114,7 +114,7 @@ class TableSet:
         return list(self._tables)
 
     def list(self) -> list[dict]:
-        """一行摘要，给 MCP 的 list_tables 用。"""
+        """一行摘要，给 MCP 的 search_tables 用。"""
         return [
             {'book': t['book'], 'table_id': t['table_id'], 'label': t['label'],
              'title': t['title'], 'book_page': t['book_page'], 'kind': t['kind'],

@@ -159,14 +159,6 @@ class Searcher:
                 f"{slug}: index_meta 记 {meta_rows} 块 ≠ chunks {len(rows)} 行，"
                 "索引与语料不同步，重跑 pipeline.run --stages index")
 
-        parents = {}
-        sp = paths.sections_path(slug)
-        if sp.exists():
-            with open(sp, encoding="utf-8") as f:
-                for line in f:
-                    p = json.loads(line)
-                    parents[p["section_id"]] = p
-
         with open(bm25_file, "rb") as f:
             d = pickle.load(f)
 
@@ -200,7 +192,7 @@ class Searcher:
                 raise ValueError(
                     f"{slug}: embeddings 维度 {emb.shape[1]} ≠ index_meta 记的 {dim}")
 
-        return {"slug": slug, "rows": rows, "parents": parents,
+        return {"slug": slug, "rows": rows,
                 "bm25": d["bm25"], "tokens": d.get("tokens"), "emb": emb,
                 "model": meta.get("model") or ""}
 
@@ -250,8 +242,6 @@ class Searcher:
         slug, idx = key
         u = next(x for x in self.units if x["slug"] == slug)
         r = u["rows"][idx]
-        pid = r.get("parent_id")
-        parent = u["parents"].get(pid) if pid else None
         dense = bm_all.get((slug, "dense"))
         return {
             "book": slug,
@@ -260,7 +250,6 @@ class Searcher:
             "score": round(float(score), 4),
             "dense": round(float(dense[idx]), 4) if dense is not None else None,
             "bm25": round(float(bm_all[slug][idx]), 2),
-            "parent_text": parent["text"] if parent else "",
         }
 
     def stats(self) -> dict:
@@ -269,7 +258,6 @@ class Searcher:
             "available": [u["slug"] for u in self.units],
             "mode": self.mode,
             "chunks": sum(len(u["rows"]) for u in self.units),
-            "sections": sum(len(u["parents"]) for u in self.units),
         }
         if self.unavailable:
             out["unavailable"] = dict(self.unavailable)

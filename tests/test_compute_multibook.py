@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
-"""跨书计算测试：两本引擎里都有同一个表号 / 公式 id 时的行为。
+"""跨书计算测试：全局 id 的解析、白名单与 cite 归属。
 
-`test_multibook.py` 用两本假书验证检索与取页；本文件验证计算资产的派发：
-  1. 表号跨书重名 → 不带 book 抛歧义并附候选，给了 book 精确命中
-  2. 公式 id 跨书重名 → 同上
-  3. calculate / lookup_table 的 cite 与书名来自资产自身，而不是「库里只有一本」的特判
-  4. list_formulas / list_tables 带 book，且能按 book 过滤
+库里现在只有一本书，所以这里把同一份引擎以另一个 slug 注册进派发层，测试结束
+还原，不落盘、不改真实数据。
 
-库里现在只有一本书，所以这里把同一份引擎以另一个 slug 注册进派发层，
-测试结束还原，不落盘、不改真实数据。
+    1. 全局 id <book>:<id> 解析到对应引擎；短 id 直接报错
+    2. books 白名单：泵服务不该算出阀书的数
+    3. cite 与书名来自资产自身所属的书
+    4. list_* / search_* 跨书时每条都带 book 与全局 id
 
     python tests/test_compute_multibook.py
 """
@@ -22,6 +21,7 @@ sys.path.insert(0, REPO)
 
 import compute as KB  # noqa: E402
 from compute.kernel import Engine, FormulaRegistry, TableSet  # noqa: E402
+from compute.kernel import lookup as kb_lookup  # noqa: E402
 from server.common import catalog  # noqa: E402
 from server.pump import server as S  # noqa: E402
 
@@ -58,67 +58,90 @@ class _restore:
     def __enter__(self):
         KB.ENGINES[FAKE] = _fake_engine()
         S._library = lambda: [catalog.get(BOOK), _fake_book()]
+        S._state.clear()          # 页面资产索引按书缓存，换书必须失效
         return self
 
     def __exit__(self, *exc):
         KB.ENGINES.clear()
         KB.ENGINES.update(self.engines)
         S._library = self.library
+        S._state.clear()
         return False
 
 
-def test_table_ambiguity():
+def test_global_id_dispatch():
     with _restore():
-        try:
-            KB.lookup("t8_9_k", 90, "电动机 k")
-            raise AssertionError("跨书重名却直接取到了值")
-        except KB.Ambiguous as e:
-            assert sorted(e.candidates) == sorted([BOOK, FAKE]), e.candidates
-        r = KB.lookup("t8_9_k", 90, "电动机 k", book=BOOK)
-        assert r["value"] == 1.1 and r["book"] == BOOK
+        out = KB.calculate(f"{BOOK}:ns", n_rpm=2950, q_m3s=0.025, h_m=80)
+        assert out["book"] == BOOK and out["formula_id"] == f"{BOOK}:ns"
 
+        out = KB.calculate(f"{FAKE}:ns", n_rpm=2950, q_m3s=0.025, h_m=80)
+        assert out["book"] == FAKE and out["formula_id"] == f"{FAKE}:ns"
 
-def test_formula_ambiguity():
-    with _restore():
+        # 同名短 id 不再被"挑一本"：缺前缀就是调用错误
         try:
             KB.calculate("ns", n_rpm=2950, q_m3s=0.025, h_m=80)
-            raise AssertionError("跨书重名却直接算出了值")
-        except KB.Ambiguous as e:
-            assert FAKE in e.candidates, e.candidates
-        out = KB.calculate("ns", book=BOOK, n_rpm=2950, q_m3s=0.025, h_m=80)
-        assert out["book"] == BOOK
+        except KeyError as e:
+            assert "前缀" in str(e), e
+        else:
+            raise AssertionError("短 id 不该被解析")
+
+        # 表同理
+        assert KB.lookup(f"{FAKE}:t8_9_k", 90, "电动机 k")["book"] == FAKE
+        assert KB.lookup(f"{BOOK}:t8_9_k", 90, "电动机 k")["book"] == BOOK
+
+
+def test_kernel_lookup_cross_book():
+    """公式内跨书查表：book= 与全局 id 两种写法都要落到那本书，不许越界。
+
+    公式源码里写的是短 id，book= 负责补前缀；写全局 id 时前缀说了算。
+    两种写法曾因派发层改签名而同时失效，且没有测试盯着。
+    """
+    with _restore():
+        r = kb_lookup("t8_9_k", 90, "电动机 k", book=FAKE)
+        assert r["book"] == FAKE and r["table_id"] == "t8_9_k", r
+
+        r = kb_lookup(f"{FAKE}:t8_9_k", 90, "电动机 k")
+        assert r["book"] == FAKE, r
+
+        # 未登记的书：派发层直接报错，不能退化成"当前书"或别书
+        try:
+            kb_lookup("t8_9_k", 90, "电动机 k", book="no-such-book")
+        except KeyError as e:
+            assert "no-such-book" in str(e), e
+        else:
+            raise AssertionError("未登记的书仍被查表")
 
 
 def test_cite_names_asset_book():
     """两本书在库里时，公式与表的 cite 仍带自己那本书的书名。"""
     with _restore():
-        c = json.loads(S.calculate("motor_power", {"P_kW": 35.2}, BOOK))
-        assert c["book"] == BOOK
-        assert c["book_title"] == "现代泵理论与设计"
-        assert "《现代泵理论与设计》" in c["cite"], c["cite"]
+        c = json.loads(S.calculate(f"{FAKE}:motor_power", {"P_kW": 35.2}))
+        assert c["book"] == FAKE
+        assert c["book_title"] == "测试用第二本书"
+        assert "《测试用第二本书》" in c["cite"], c["cite"]
 
-        lk = json.loads(S.lookup_table("t8_9_k", 90, "电动机 k", BOOK))
-        assert lk["book"] == BOOK
+        lk = json.loads(S.lookup_table(f"{FAKE}:t8_9_k", 90, "电动机 k"))
+        assert lk["book"] == FAKE
         assert "table_title" in lk and "title" not in lk, sorted(lk)
-        assert "《现代泵理论与设计》" in lk["cite"], lk["cite"]
+        assert "《测试用第二本书》" in lk["cite"], lk["cite"]
 
 
-def test_list_filter_by_book():
+def test_cross_book_listing():
     with _restore():
-        fl = json.loads(S.list_formulas("", "", FAKE))
-        assert fl["mode"] == "章节索引", fl
-        assert {c["book"] for c in fl["chapters"]} == {FAKE}
-        fl = json.loads(S.list_formulas("", "", BOOK))
-        assert {c["book"] for c in fl["chapters"]} == {BOOK}
+        idx = json.loads(S.search_formulas())
+        assert idx["mode"] == "章节索引"
+        assert set(idx["books"]) == {BOOK, FAKE}, idx["books"]
 
-        tl = json.loads(S.list_tables("", "", FAKE))
-        assert tl["count"] == 54, tl["count"]
-        assert {t["book"] for t in tl["tables"]} == {FAKE}
+        idx = json.loads(S.search_tables())
+        assert idx["total"] == 108, idx["total"]
+        assert set(idx["books"]) == {BOOK, FAKE}, idx["books"]
 
-        # 重名时两本都列出来，让调用方看得到，而不是替他挑一本
-        tl = json.loads(S.list_tables("余量", ""))
+        # 重名时两本都列出来，每条带全局 id，而不是替调用方挑一本
+        tl = json.loads(S.search_tables("余量"))
         assert tl["count"] == 2, tl["count"]
         assert {t["book"] for t in tl["tables"]} == {BOOK, FAKE}
+        assert {t["table_id"] for t in tl["tables"]} == {
+            f"{BOOK}:t8_9_k", f"{FAKE}:t8_9_k"}, tl["tables"]
 
 
 def test_books_whitelist_is_enforced():
@@ -129,7 +152,7 @@ def test_books_whitelist_is_enforced():
     """
     with _restore():
         try:
-            KB.calculate("ns", book=FAKE, books=[BOOK], n_rpm=2950, q_m3s=0.02, h_m=50)
+            KB.calculate(f"{FAKE}:ns", books=[BOOK], n_rpm=2950, q_m3s=0.02, h_m=50)
         except KeyError as e:
             assert FAKE in str(e), e
         else:
@@ -137,6 +160,17 @@ def test_books_whitelist_is_enforced():
 
         assert {f["book"] for f in KB.list_formulas(books=[BOOK])} == {BOOK}
         assert {t["book"] for t in KB.list_tables(books=[BOOK])} == {BOOK}
+
+
+def test_server_rejects_unregistered_prefix():
+    with _restore():
+        out = json.loads(S.calculate(f"{FAKE}:ns", {"n_rpm": 2950, "q_m3s": 0.02, "h_m": 50}))
+        assert out["book"] == FAKE          # 已登记，能算
+
+    # 还原后同一前缀应报 unknown_book，并列出可用书目
+    out = json.loads(S.calculate(f"{FAKE}:ns", {"n_rpm": 2950, "q_m3s": 0.02, "h_m": 50}))
+    assert out["reason"] == "unknown_book", out
+    assert BOOK in [b["slug"] for b in out["books"]], out
 
 
 if __name__ == "__main__":
