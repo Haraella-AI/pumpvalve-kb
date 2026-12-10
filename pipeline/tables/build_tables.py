@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-生成 compute/tables/tables.json —— 第8章选型系数表 + 表4-1
+生成 compute/<slug>/tables.json —— 第8章选型系数表 + 表4-1
 
 每条数据都对着 PDF 页图逐格核过（verified="image"），不是直接搬 OCR。
 核验发现的两处源数据问题记在 note 里，见 t4_1_ns 与 t8_7_eff_deepwell。
@@ -197,10 +197,15 @@ ERRATA = {
 
 # ---------------------------------------------------------------- 分片表
 # pipeline/tables/parts/*.py 各自导出 TABLES / CHECKS，并行核表时互不干扰
-OUT = ensure(P.COMPUTE_DIR / 'tables')
+# 产物按书存放：compute/<slug>/，一书一账，跨书不会互相覆盖
+from pipeline.common import book_from_argv  # noqa: E402
+
+_B = book_from_argv()
+OUT = ensure(P.COMPUTE_DIR / _B.slug)
 PARTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'parts')
 
 CHECKS: list = []
+EFF_CHECKS: list = []
 seen = {t['table_id'] for t in T}
 for path in sorted(glob.glob(os.path.join(PARTS, '*.py'))):
     if os.path.basename(path).startswith('_'):
@@ -215,7 +220,10 @@ for path in sorted(glob.glob(os.path.join(PARTS, '*.py'))):
         seen.add(t['table_id'])
         T.append(t)
     CHECKS.extend(getattr(mod, 'CHECKS', []))
-    print('%s: %d 表 %d 断言' % (path, len(getattr(mod, 'TABLES', [])), len(getattr(mod, 'CHECKS', []))))
+    EFF_CHECKS.extend(getattr(mod, 'EFF_CHECKS', []))
+    print('%s: %d 表 %d 断言 %d 组合断言' % (
+        path, len(getattr(mod, 'TABLES', [])), len(getattr(mod, 'CHECKS', [])),
+        len(getattr(mod, 'EFF_CHECKS', []))))
 
 n_errata = 0
 for t in T:
@@ -235,12 +243,15 @@ T = [t for t in T if t['table_id'] not in DROP]
 CHECKS = [c for c in CHECKS if c[0] not in DROP]
 print('\n出库:', ', '.join(f'{k}（{v[:20]}…）' for k, v in DROP.items()))
 
+# 断言按书落盘：lookup 是单表断言，efficiency 是跨表组合断言。
+# 引擎只负责跑，不再持有任何一本书的期望值。
 with open(os.path.join(OUT, 'tables.json'), 'w', encoding='utf-8', newline='\n') as f:
     json.dump(T, f, ensure_ascii=False, indent=1)
 with open(os.path.join(OUT, 'table_checks.json'), 'w', encoding='utf-8', newline='\n') as f:
-    json.dump(CHECKS, f, ensure_ascii=False, indent=1)
+    json.dump({'lookup': CHECKS, 'efficiency': EFF_CHECKS}, f, ensure_ascii=False, indent=1)
 
-print('\n合计表数:', len(T), ' 断言:', len(CHECKS), ' 勘误标注:', n_errata)
+print('\n合计表数:', len(T), ' 单表断言:', len(CHECKS),
+      ' 组合断言:', len(EFF_CHECKS), ' 勘误标注:', n_errata)
 missing = [k for k in ERRATA if k not in seen]
 if missing:
     print('  !! 勘误指向不存在的表:', missing)

@@ -2,8 +2,8 @@
 """快速自检：不需要向量模型，秒级完成，适合每次提交跑。
 
 覆盖三件事：
-  1. 54 张系数表的 262 项自检（含不变量：单调性、区间不重叠）
-  2. 94 个公式的 159 条印刷值回归
+  1. 本书 54 张系数表：结构不变量 + 196 条单表断言 + 12 条组合断言
+  2. 本书 94 个公式：159 条印刷值回归
   3. 轻装检索能返回结果，且父节上下文接得上
 
     python tests/test_compute.py
@@ -14,18 +14,26 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from compute import formulas, tables  # noqa: E402
+import compute as KB  # noqa: E402
 from server.common.search import Searcher  # noqa: E402
+
+BOOK = "modern-pump-design"
 
 
 def test_tables():
-    assert len(tables.TABLES) == 54
-    assert tables.selftest(verbose=False) == 0
+    eng = KB.ENGINES[BOOK]
+    assert len(eng.tables) == 54
+    assert not eng.tables.invariants()
 
 
 def test_formulas():
-    assert len(formulas.REGISTRY) == 94
-    assert formulas.selftest(verbose=False) == 0
+    assert len(KB.ENGINES[BOOK].formulas) == 94
+
+
+def test_selftest():
+    total, fail = KB.ENGINES[BOOK].selftest(verbose=False)
+    assert fail == 0, fail
+    assert total == 54 + 159 + 196 + 12, total
 
 
 def test_search_light():
@@ -38,7 +46,8 @@ def test_search_light():
 
 
 def test_criteria():
-    assert formulas.calculate("seal_pv_check", p_mpa=0.48, v_mps=9.6, pair="SiC-石墨")["verdict"] == "合格"
+    assert KB.calculate("seal_pv_check", p_mpa=0.48, v_mps=9.6,
+                        pair="SiC-石墨")["verdict"] == "合格"
 
 
 def test_kb_version():

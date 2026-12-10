@@ -65,16 +65,60 @@ def _shared_model():
         return _MODEL, _MODEL_NOTE
 
 
+def _bm25_docs(d: dict) -> int:
+    """bm25 里的文档篇数。早期 pickle 可能只存了 tokens，两种都认。"""
+    bm = d.get("bm25")
+    n = len(getattr(bm, "doc_freqs", None) or [])
+    return n or len(d.get("tokens") or [])
+
+
 class Searcher:
     """一组书的检索器。进程内只建一次，server 按 scope 缓存。"""
 
     def __init__(self, books: list[str] = None, light: bool = False):
         self.slugs = list(books or [paths.DEFAULT_BOOK])
-        self.units = [self._load_unit(slug) for slug in self.slugs]
+        self.units: list[dict] = []
+        self.unavailable: dict = {}
+        # 一本书的索引坏了只跳过它自己：检索是全库入口，不能让一本没建完的书
+        # 把其余书的 search_book 一起拖死。
+        for slug in self.slugs:
+            try:
+                self.units.append(self._load_unit(slug))
+            except Exception as e:  # noqa: BLE001
+                self.unavailable[slug] = f"{type(e).__name__}: {e}"
+        if not self.units:
+            detail = "；".join(f"{k}: {v}" for k, v in self.unavailable.items())
+            raise FileNotFoundError(
+                f"没有一本书的索引可用（{detail or '书目为空'}）。"
+                "先跑 python -m pipeline.run --stages index")
+
         self.model = None
         self.model_note = ""
         if not light and any(u["emb"] is not None for u in self.units):
             self.model, self.model_note = _shared_model()
+            if self.model is not None:
+                self._drop_dim_mismatch()
+
+    def _drop_dim_mismatch(self) -> None:
+        """向量维度与模型不一致的书退回 BM25。
+
+        否则 ``emb @ q_emb`` 要么直接抛形状错误，要么在两套向量空间里算余弦——
+        后者不报错，只是答案变成噪声。这里宁可降级，并把原因留在 model_note。
+        """
+        dim_of = (getattr(self.model, "get_embedding_dimension", None)
+                  or getattr(self.model, "get_sentence_embedding_dimension", None))
+        want = dim_of() if dim_of else None
+        notes = []
+        for u in self.units:
+            if u["emb"] is None:
+                continue
+            got = int(u["emb"].shape[1])
+            if want and got != want:
+                u["emb"] = None
+                notes.append(f"{u['slug']}: 向量维度 {got} ≠ 模型 {want}，本书退回 BM25；"
+                             "重跑 pipeline.run --stages index")
+        if notes:
+            self.model_note = "；".join(filter(None, [self.model_note, *notes]))
 
     # ---------------------------------------------------------------- 装载
     def _load_unit(self, slug: str) -> dict:
@@ -86,12 +130,14 @@ class Searcher:
             )
 
         idx = paths.index_dir(slug)
+        meta: dict = {}
         meta_file = idx / "index_meta.json"
         if meta_file.exists():
             try:
-                owner = json.loads(meta_file.read_text(encoding="utf-8")).get("book")
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                owner = None
+                meta = {}
+            owner = meta.get("book")
             if owner and owner != slug:
                 raise ValueError(f"{idx} 的 index_meta.json 属于 {owner!r}，不是 {slug!r}；"
                                  "索引目录被串用了，重建本书索引")
@@ -105,6 +151,14 @@ class Searcher:
         with open(chunks_file, encoding="utf-8") as f:
             rows = [json.loads(line) for line in f]
 
+        # 索引与语料必须同步。行号是唯一的关联键：错位不会抛异常，只会把别的
+        # 段落当成答案返回，所以三条对账（meta / bm25 / chunk_ids）都要做。
+        meta_rows = meta.get("chunks")
+        if meta_rows is not None and int(meta_rows) != len(rows):
+            raise ValueError(
+                f"{slug}: index_meta 记 {meta_rows} 块 ≠ chunks {len(rows)} 行，"
+                "索引与语料不同步，重跑 pipeline.run --stages index")
+
         parents = {}
         sp = paths.sections_path(slug)
         if sp.exists():
@@ -116,6 +170,23 @@ class Searcher:
         with open(bm25_file, "rb") as f:
             d = pickle.load(f)
 
+        n_bm = _bm25_docs(d)
+        if n_bm != len(rows):
+            raise ValueError(
+                f"{slug}: bm25 索引 {n_bm} 篇 ≠ chunks {len(rows)} 行，"
+                "索引与语料不同步，重跑 pipeline.run --stages index")
+
+        cid_file = idx / "chunk_ids.json"
+        if cid_file.exists():
+            try:
+                ids = json.loads(cid_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                ids = None
+            if ids is not None and ids != [r["chunk_id"] for r in rows]:
+                raise ValueError(
+                    f"{slug}: chunk_ids.json 与 chunks 的块顺序不同步，"
+                    "重跑 pipeline.run --stages index")
+
         emb = None
         emb_file = idx / "embeddings.npy"
         if emb_file.exists():
@@ -124,14 +195,20 @@ class Searcher:
                 raise ValueError(
                     f"{slug}: embeddings 行数 {emb.shape[0]} ≠ chunks {len(rows)}，索引与语料不同步"
                 )
+            dim = meta.get("dim")
+            if dim and int(dim) != int(emb.shape[1]):
+                raise ValueError(
+                    f"{slug}: embeddings 维度 {emb.shape[1]} ≠ index_meta 记的 {dim}")
 
         return {"slug": slug, "rows": rows, "parents": parents,
-                "bm25": d["bm25"], "tokens": d.get("tokens"), "emb": emb}
+                "bm25": d["bm25"], "tokens": d.get("tokens"), "emb": emb,
+                "model": meta.get("model") or ""}
 
     # ---------------------------------------------------------------- 检索
     @property
     def mode(self) -> str:
-        return "hybrid" if self.model is not None else "bm25"
+        dense = self.model is not None and any(u["emb"] is not None for u in self.units)
+        return "hybrid" if dense else "bm25"
 
     def search(self, query: str, topk: int = 5, cand: int = 50) -> list[dict]:
         import jieba  # noqa: PLC0415  分词器首次调用较慢，延迟导入
@@ -187,12 +264,16 @@ class Searcher:
         }
 
     def stats(self) -> dict:
-        return {
+        out = {
             "books": self.slugs,
+            "available": [u["slug"] for u in self.units],
             "mode": self.mode,
             "chunks": sum(len(u["rows"]) for u in self.units),
             "sections": sum(len(u["parents"]) for u in self.units),
         }
+        if self.unavailable:
+            out["unavailable"] = dict(self.unavailable)
+        return out
 
 
 def _has_terms(bm25, q_set: set, scores) -> bool:

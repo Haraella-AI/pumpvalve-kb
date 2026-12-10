@@ -1,99 +1,14 @@
 # -*- coding: utf-8 -*-
+"""《现代泵理论与设计》的公式实现
+================================
+本文件只放这本书的公式，引擎装配在 ``compute/<slug>/__init__.py``，通用机制在 ``compute/kernel/``。
+书归属由加载器按所在目录派生，这里不写 book 字段。
+
+新增公式：照现有写法加一个 ``@formula(...)`` 函数，或写进 ``parts/`` 里的 ``FUNCS``。
 """
-泵设计常用公式计算器（试点）
-=============================
-设计原则
---------
-1. 每个函数 = 书上一处公式，携带 书页码 / 原式 / 适用范围 / 单位约定。
-2. 参数名自带单位（q_m3s、n_rpm、h_m），杜绝单位串用。
-3. 每个函数尽量附书上原例题的印刷数值作回归用例；书上没有算例的用 derived
-   （自洽校核）标注，`--selftest` 可自证与书一致。
+import math  # noqa: F401
 
-为什么不用模型心算：书上印刷的公式片段会被 OCR 损伤。例：p90 "本书作者统计"
-一栏原式指数是 4/3（1/0.75），OCR 丢掉了分母，块变成 (...)^4。
-照文本心算得 56.8 m，正确值 3.84 m —— 差 15 倍，而同一格里就印着答案 3.84 m，
-模型却看不到这种自相矛盾。脚本 + 印刷答案回归，能把它挡住。
-"""
-from __future__ import annotations
-
-import contextvars
-import math
-from dataclasses import dataclass, field
-from typing import Callable
-
-G = 9.81  # 书内统一取值 m/s²
-RHO_W = 1000.0  # 常温清水 kg/m³
-
-
-@dataclass(frozen=True)
-class Formula:
-    id: str
-    name: str
-    chapter: str
-    book_page: int
-    latex: str
-    ret_unit: str
-    validity: str = ""
-    note: str = ""
-    fn: Callable | None = None
-    examples: tuple = field(default_factory=tuple)
-
-
-REGISTRY: dict[str, Formula] = {}
-
-
-def _tables():
-    """延迟导入 compute/tables 的查询层（避免与 tables 的导入顺序耦合）。"""
-    from compute import tables  # noqa: PLC0415
-    return tables
-
-
-def _lookup(table_id: str, key, column=None) -> dict:
-    """公式内部查表（出处由 tables.tracing 记录）。"""
-    return _tables().lookup(table_id, key, column)
-
-
-def formula(**meta):
-    def deco(fn):
-        f = Formula(fn=fn, **meta)
-        REGISTRY[f.id] = f
-        return fn
-
-    return deco
-
-
-def calculate(formula_id: str, **params) -> dict:
-    """调用一个公式，返回数值 + 出处 + 内部查表轨迹。
-
-    lookups 是公式内部自己查表得到的系数（如 motor_power 的 k、ηt）。
-    这些系数没有出现在入参里，但结果依赖它们——必须一并返回，
-    否则调用方只能凭记忆引用，等于把一个可核实的数变成了猜测。
-    """
-    f = REGISTRY.get(formula_id)
-    if f is None:
-        raise KeyError(f"未知公式 {formula_id}，可用：{', '.join(sorted(REGISTRY))}")
-    trace: list = []
-    with _tables().tracing() as trace:
-        value = f.fn(**params)
-    extra = {}
-    if isinstance(value, dict):
-        # 判据型公式返回 {value, verdict, allow_*, ...}，除 value/unit 外全部并入结果
-        extra = {k: v for k, v in value.items() if k not in ("value", "unit")}
-        value = value.get("value")
-    out = {
-        "formula_id": f.id,
-        "name": f.name,
-        "value": value,
-        "unit": f.ret_unit,
-        "book_page": f.book_page,
-        "latex": f.latex,
-        "validity": f.validity,
-        "inputs": params,
-        "lookups": trace,
-    }
-    out.update(extra)
-    return out
-
+from compute.kernel import G, RHO_W, current_engine, formula, lookup, tables  # noqa: F401
 
 # ---------------------------------------------------------------- 比转速
 @formula(
@@ -141,7 +56,7 @@ def _ns_factor(code: str) -> float:
         return _NS_DE
     if code not in _NS_CODES:
         raise ValueError(f"国别代号只支持 {list(_NS_CODES)}，收到 {code!r}")
-    return _lookup("t4_1_ns", code)["value"]
+    return lookup("t4_1_ns", code)["value"]
 
 
 @formula(
@@ -351,9 +266,9 @@ def shaft_power(q_m3s: float, h_m: float, eta: float, rho: float = RHO_W) -> flo
 def motor_power(P_kW: float, k: float | None = None, eta_t: float | None = None,
                 drive: str = "直联传动") -> float:
     if k is None:
-        k = _lookup("t8_9_k", P_kW, "电动机")["value"]
+        k = lookup("t8_9_k", P_kW, "电动机")["value"]
     if eta_t is None:
-        v = _lookup("t8_10_eta_t", drive)["value"]
+        v = lookup("t8_10_eta_t", drive)["value"]
         if isinstance(v, list):
             raise ValueError(f"{drive} 的 ηt 是范围 {v}，请显式给 eta_t")
         eta_t = v
@@ -487,37 +402,6 @@ def total_efficiency_components(ns_cn: float, q_m3s: float, n_rpm: float) -> flo
     return hydraulic_efficiency(q_m3s, n_rpm) * volumetric_efficiency(ns_cn) * mech_efficiency(ns_cn)
 
 
-# ---------------------------------------------------------------- 分片装载
-# parts/*.py 各自导出 FUNCS（dict 列表），不 import 本模块，避免循环导入。
-def _load_parts() -> int:
-    import glob
-    import importlib.util
-    import os as _os
-    import sys as _sys
-
-    here = _os.path.dirname(_os.path.abspath(__file__))
-    n = 0
-    for path in sorted(glob.glob(_os.path.join(here, 'parts', '*.py'))):
-        if _os.path.basename(path).startswith('_'):
-            continue
-        spec = importlib.util.spec_from_file_location('fp_' + _os.path.basename(path)[:-3], path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        for d in getattr(mod, 'FUNCS', []):
-            if d['id'] in REGISTRY:
-                raise RuntimeError(f"重复公式 id: {d['id']} ({path})")
-            REGISTRY[d['id']] = Formula(**d)
-            # 同时挂到模块上，便于 F.pipeline_velocity(...) 这样直接调用
-            if not hasattr(_sys.modules[__name__], d['id']):
-                setattr(_sys.modules[__name__], d['id'], d['fn'])
-            n += 1
-    return n
-
-
-# 分片在全部内联公式注册完成之后再装载：否则分片若撞上后注册的 id，
-# 会静默覆盖而不会触发上面的重复检查。
-
-
 # ---------------------------------------------------------------- 选型（绑表）
 @formula(
     id="motor_rated_speed",
@@ -537,7 +421,7 @@ def _load_parts() -> int:
     ),
 )
 def motor_rated_speed(poles: int, slip: float = 0.02) -> float:
-    n0 = _lookup("t8_2_sync", poles)["value"]
+    n0 = lookup("t8_2_sync", poles)["value"]
     return n0 * (1 - slip)
 
 
@@ -560,7 +444,7 @@ def motor_rated_speed(poles: int, slip: float = 0.02) -> float:
     ),
 )
 def pump_efficiency(q_m3h: float, ns_cn: float, kind: str = "single") -> float:
-    return _tables().efficiency(q_m3h, ns_cn, kind)["efficiency_pct"]
+    return current_engine().efficiency(q_m3h, ns_cn, kind)["efficiency_pct"]
 
 
 @formula(
@@ -582,7 +466,7 @@ def pump_efficiency(q_m3h: float, ns_cn: float, kind: str = "single") -> float:
 )
 def seal_pv_check(p_mpa: float, v_mps: float, pair: str) -> dict:
     pv = p_mpa * v_mps
-    t = _tables()
+    t = tables()
     name = _resolve_pair(t, pair)
     r = t.lookup("t22_3_pv", name)
     allow = r["value"]
@@ -603,7 +487,7 @@ def seal_pv_check(p_mpa: float, v_mps: float, pair: str) -> dict:
 
 def _resolve_pair(t, pair: str) -> str:
     """摩擦副名的破折号/箭头写法不统一，容错到表里的标准写法。"""
-    cand = t.TABLES["t22_3_pv"]["xs"]
+    cand = t.get("t22_3_pv")["xs"]
     if pair in cand:
         return pair
     norm = (str(pair).replace("－", "—").replace("-", "—").replace("–", "—")
@@ -635,8 +519,8 @@ def _resolve_pair(t, pair: str) -> str:
 )
 def shaft_safety_check(sigma_s_mpa: float, sigma_d_mpa: float, sigma_ratio: float,
                        section: str, steel: str = "合金钢") -> dict:
-    t = _tables()
-    rows = t.TABLES["t21_3_allow_safety"]["xs"]
+    t = tables()
+    rows = t.get("t21_3_allow_safety")["xs"]
     keys = [k for k in rows if str(k).startswith(steel)]
     if not keys:
         raise ValueError(f"表21-3 无材料档 {steel!r}，可选：{[str(k).split()[0] for k in rows]}")
@@ -664,56 +548,3 @@ def shaft_safety_check(sigma_s_mpa: float, sigma_d_mpa: float, sigma_ratio: floa
         "conclusion": (f"n={n:.1f} ≥ [n]={allow}，安全" if n >= allow
                        else f"n={n:.1f} < [n]={allow}，需做疲劳强度计算"),
     }
-
-
-# ---------------------------------------------------------------- 分片装载
-# 放在所有内联公式之后：重复 id 检查才能覆盖整个注册表。
-_N_FROM_PARTS = _load_parts()
-
-
-# ---------------------------------------------------------------- 自检
-def _close(got, want, rtol=0.005) -> bool:
-    if isinstance(want, (list, tuple)):
-        if not isinstance(got, (list, tuple)) or len(got) != len(want):
-            return False
-        return all(_close(g, w, rtol) for g, w in zip(got, want))
-    return abs(got - want) <= abs(want) * rtol + 1e-9
-
-
-def _fmt(v) -> str:
-    if isinstance(v, (list, tuple)):
-        return "(" + ", ".join(f"{x:.4g}" for x in v) + ")"
-    return f"{v:.4g}"
-
-
-def selftest(verbose: bool = True) -> int:
-    total = fail = 0
-    for fid, f in REGISTRY.items():
-        for ex in f.examples:
-            params, want = ex[0], ex[1]
-            total += 1
-            try:
-                got = f.fn(**params)
-            except Exception as e:  # noqa: BLE001
-                fail += 1
-                print(f"  ERR  {fid:20s} {e}")
-                continue
-            if isinstance(got, dict):
-                got = got.get("value")
-            ok = _close(got, want)
-            if not ok:
-                fail += 1
-                print(f"  FAIL {fid:20s} p{f.book_page}  got={got!r}  book={want!r}  {params}")
-            elif verbose:
-                print(f"  ok   {fid:20s} p{f.book_page}  {_fmt(got)} ≈ {_fmt(want)}")
-    print(f"\n{total - fail}/{total} 通过（{len(REGISTRY)} 个公式）")
-    return fail
-
-
-if __name__ == "__main__":
-    import sys
-
-    if "--selftest" in sys.argv:
-        sys.exit(1 if selftest() else 0)
-    for fid, f in sorted(REGISTRY.items()):
-        print(f"{fid:20s} p{f.book_page:<4} {f.name}")

@@ -31,7 +31,7 @@ def main():
                 if bt in ("header", "page_number", "footer"):
                     continue
                 s = BASE64.sub("[图]", extract(b.get("content", ""))).strip()
-                s = fix_symbols(s, book_page)
+                s = fix_symbols(s, book_page, B.slug)
                 if s:
                     parts.append(s)
             f.write(json.dumps({

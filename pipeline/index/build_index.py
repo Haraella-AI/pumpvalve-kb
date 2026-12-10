@@ -41,7 +41,7 @@ def main():
     if not bm25_only:
         from sentence_transformers import SentenceTransformer  # noqa: PLC0415
 
-        model_ref = paths.model_path() or "BAAI/bge-m3"
+        model_ref = paths.model_path(B.slug) or "BAAI/bge-m3"
         print("model:", model_ref)
         t0 = time.time()
         model = SentenceTransformer(model_ref, device="cpu")

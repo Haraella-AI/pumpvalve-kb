@@ -20,7 +20,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
 
-from compute import formulas as F  # noqa: E402
+import compute as KB  # noqa: E402
 from pipeline.common import book_from_argv  # noqa: E402
 from server.common import paths  # noqa: E402
 
@@ -50,7 +50,8 @@ def variants(x) -> list[str]:
 
 
 rows = []
-for fid, f in F.REGISTRY.items():
+F = KB.ENGINES[B.slug].formulas
+for fid, f in F.items():
     for ex in f.examples:
         params, want = ex[0], ex[1]
         tag = ex[2] if len(ex) > 2 else None
@@ -67,7 +68,8 @@ for fid, f in F.REGISTRY.items():
         if miss:
             rows.append((fid, bp, '印刷值未在该页出现', miss))
 
-print('公式 %d，断言 %d，可疑 %d 条' % (
-    len(F.REGISTRY), sum(len(f.examples) for f in F.REGISTRY.values()), len(rows)))
+n_f = len(F)
+n_ex = sum(len(f.examples) for f in F.values())
+print('%s 公式 %d，断言 %d，可疑 %d 条' % (B.slug, n_f, n_ex, len(rows)))
 for fid, bp, why, miss in rows:
     print('  %-28s p%-4d %s: %s' % (fid, bp, why, [str(m)[:12] for m in miss][:5]))

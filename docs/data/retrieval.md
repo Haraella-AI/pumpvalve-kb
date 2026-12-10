@@ -43,9 +43,10 @@
 
 | 问题 | 影响 | 处理方式 |
 |---|---|---|
-| 2 个块的 `$$` 不成对 | 局部公式渲染失败 | 源自原书 OCR 残留 |
 | 78 个块超过 3,000 字，最大 14,680 字 | 向量被截断至 512 token，语义检索效果下降 | 依赖 BM25 与表号精确命中 |
 | 115 个父节被截断至 3,000 字 | 超长小节的后半部分不在上下文内 | 需要时调用 `read_page` 补全 |
+
+`$$` 不成对的问题已由 `pipeline/textfix.py` 的单层包裹修掉（当前 `broken_formula=0`，见 [语料](corpus.md) 的修复记录）。
 
 ## 5. 重建索引
 
@@ -55,6 +56,10 @@
 ```
 
 产物写入 `data/index/<slug>/`，包含 `embeddings.npy`、`bm25.pkl`、`chunk_ids.json` 与 `index_meta.json`。`index_meta.json` 只记录模型 ID 而不记录路径，因此同一份索引可在不同机器与容器间直接使用。
+
+服务端装载索引时会对账三处：`index_meta.json` 的 `chunks`、bm25 的篇数、`chunk_ids.json` 的块顺序，任一与 `chunks.jsonl` 不一致就拒用该书并提示重跑索引——行号错位不会抛异常，只会把别的段落当成答案返回。向量维度与模型不一致时，该书退回 BM25 并在 `search_book` 的 `model_note` 里说明。
+
+一本书的索引坏了只影响这本书：`search_book` 在 `unavailable` 里报出原因，其余书照常检索。
 
 > **升级提示：** BM25 的分词已统一为小写（`index_meta.json` 的 `tokenizer` 为 `jieba-lower`），
 > 旧索引里 `NPSH`、`MPa` 这类大写词条查不到。升级服务端代码后需重跑一次

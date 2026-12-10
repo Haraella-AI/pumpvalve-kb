@@ -4,16 +4,22 @@
 
 | 用途 | 路径 |
 |---|---|
-| 基础公式、注册表与装载器 | `compute/formulas/__init__.py`，含 26 个函数 |
-| 分片文件 | `compute/formulas/parts/*.py`，含 68 个函数 |
+| 内核（注册表、装载、计算） | `compute/kernel/`（通用），本书引擎在 `compute/<slug>/__init__.py` |
+| 本书公式（装饰器写法） | `compute/<slug>/formulas/inline.py`，含 26 个函数 |
+| 本书公式（分片写法） | `compute/<slug>/formulas/parts/*.py`，含 68 个函数 |
 | 审计与静态检查 | `pipeline/qa/audit_formulas.py`、`pipeline/qa/lint_formulas.py` |
+
+公式按书存放，书归属由目录名派生：加载器在导入某本书的模块前把当前书设为该目录名，`@formula` 与 `FUNCS` 都据此登记，公式定义里**不写 book 字段**。引擎不含任何一本书的数值。
+
+`REGISTRY` 只收跨书唯一的 id；两本书定义同一个 id 时，该 id 进 `AMBIGUOUS`，`calculate` 必须带 `book`，否则返回候选书目而不是挑一本。
 
 | 分片 | 函数数 | 内容 |
 |---|---|---|
-| `ch05_19_21.py` | 15 | 汽蚀补充、轴向力链、轴强度 |
-| `ch06_ch07.py` | 21 | 管路系统、试验与不确定度 |
-| `ch08_ch11.py` | 11 | 水力设计几何、n_s 到 K 的经验式 |
-| `ch12_16_22.py` | 21 | 射流泵、旋涡泵、轴流泵、机械密封 |
+| `inline.py` | 26 | 基础公式、选型、判据（seal_pv_check、shaft_safety_check） |
+| `parts/ch05_19_21.py` | 15 | 汽蚀补充、轴向力链、轴强度 |
+| `parts/ch06_ch07.py` | 21 | 管路系统、试验与不确定度 |
+| `parts/ch08_ch11.py` | 11 | 水力设计几何、n_s 到 K 的经验式 |
+| `parts/ch12_16_22.py` | 21 | 射流泵、旋涡泵、轴流泵、机械密封 |
 
 ## 1. 以函数形式实现的原因
 
@@ -34,7 +40,7 @@
 
 ## 3. 实现格式
 
-公式写在 `compute/formulas/parts/<分片名>.py` 中，仅导出 `FUNCS`。
+公式写在 `compute/<slug>/formulas/parts/<分片名>.py` 中，仅导出 `FUNCS`；也可写在同目录的 `inline.py` 里，用 `from compute.kernel import formula` 装饰器，两者等价。
 
 ```python
 # -*- coding: utf-8 -*-
@@ -81,17 +87,17 @@ F.calculate('pipeline_velocity', q_m3s=0.025, d_m=0.1)  # 返回带出处的完�
 **不收录**：
 
 1. 纯推导、矩阵运算，或需查图迭代才能收敛的公式，如 Colebrook 摩阻系数、飞轮 GD²、水锤过渡过程。此类公式将系数（λ、ξ）作为输入，不做内部迭代。
-2. 结果依赖用户自选系数，且该系数无法由 `compute/tables/` 查得的公式。
+2. 结果依赖用户自选系数，且该系数无法由本书系数表查得的公式。
 3. 单位不明确，或与已有函数同式的公式。例如 `D₂=K_D2∛(Q/n)` 与 `inlet_diameter` 同式，不重复实现。
 
 第 1、14、15、17、18、20 章基本未收录，原因是内容为推导、查图设计流程，或算例不构成完整链条。
 
 ## 5. 与系数表的衔接
 
-公式中的系数若已存在于 `compute/tables/`，不得写死：
+公式中的系数若已存在于本书的系数表，不得写死：
 
 ```python
-from compute.tables import lookup
+from compute.kernel import lookup
 k = lookup('t8_9_k', P_kW, '电动机')['value']
 ```
 
@@ -121,9 +127,9 @@ k = lookup('t8_9_k', P_kW, '电动机')['value']
 
 ## 8. 新增公式流程
 
-1. 在 `compute/formulas/parts/<章>.py` 中新增 `dict(...)`，`examples` 只填写原书印刷值。
-2. 执行 `.venv/Scripts/python.exe -m compute.formulas --selftest`。
-3. 执行 `python pipeline/qa/audit_formulas.py`，可疑条目须为 0。
+1. 在 `compute/<slug>/formulas/parts/<章>.py` 中新增 `dict(...)`，或在同目录 `inline.py` 中加 `@formula(...)`；`examples` 只填写原书印刷值，公式定义里不写 book。
+2. 执行 `.venv/Scripts/python.exe -m compute --selftest`。
+3. 执行 `python pipeline/qa/audit_formulas.py --book <slug>`，可疑条目须为 0（只核本书的公式）。
 4. 执行 `python pipeline/qa/lint_formulas.py`。
 
 四项全部通过方可提交。修改后应执行 `--check` 观察 `kb_version` 的变化，该值由公式代码参与计算。

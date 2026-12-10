@@ -17,7 +17,7 @@ data/work/<slug>/mineru/full.json          ← 中间产物，不进 git
    └─ tables    → books/<slug>/tables/tables_raw.json     （446 张原始表）
                      │  curate（人工核过的 parts + 勘误）
                      ▼
-                  compute/tables/tables.json（54 张）
+                  compute/<slug>/tables.json（54 张）
 chunks ── index ──→ data/index/<slug>/{bm25.pkl, embeddings.npy, index_meta.json}
 ```
 
@@ -57,8 +57,10 @@ python -m pipeline.run --stages figures --pages 141,230
 |---|---|---|
 | pages | `pages.jsonl` 859 页 | SHA256 相同 |
 | struct | `chunks.jsonl` 1,851 块、`sections.jsonl` 509 节 | SHA256 相同 |
-| tables + curate | `tables_raw.json` 446 张、`tables.json` 54 张、`table_checks.json` | SHA256 相同 |
+| tables + curate | `tables_raw.json` 446 张、`compute/<slug>/tables.json` 54 张、`table_checks.json`（196 条单表断言 + 12 条组合断言） | SHA256 相同 |
 | index（`--bm25-only`） | `bm25.pkl` 1,851 篇 | tokens 与分数完全一致 |
+
+> `table_checks.json` 的形状在 2026-12-10 由扁平列表改为 `{"lookup": [...], "efficiency": [...]}`：断言也是书里的印刷值，和系数表一样按书存放。引擎的 `_load_checks()` 仍接受旧形状。
 
 2026-12-09 修复了节号重号（`3.6.2` 与 `3.6.2.1` 会被 OCR 识别成同一个号），
 这一步不改文本与块数，但 41 个子块的父节 id、9 个重号的 `chunk_id` 按 `~n`

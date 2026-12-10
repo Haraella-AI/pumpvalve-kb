@@ -44,7 +44,7 @@ bash scripts/bootstrap.sh light
 |---|---|
 | `books/` | 语料。一本书一个目录，含 `pages/`、`sections/`、`chunks/`、`figures/`、`tables/`；原始 PDF 不纳入版本库 |
 | `pipeline/` | 离线建库，按阶段分为 `parse/`、`struct/`、`index/`、`figures/`、`tables/`、`qa/`，运行需要 MinerU 与 GPU |
-| `compute/` | 可执行知识资产，含 `formulas/`（94 条公式）、`tables/`（54 张系数表，启动时读取自带的 `tables.json`）、`criteria/`（判据）。纯 Python 实现，不依赖服务端或模型 |
+| `compute/` | 可执行知识资产。通用机制在 `kernel/`；**一本书一个目录** `compute/<slug>/`，自带引擎实例与数据（公式 94 条、系数表 54 张），书归属由目录名派生，`compute/__init__.py` 负责跨书派发。纯 Python 实现，不依赖服务端或模型 |
 | `server/` | 在线 MCP 服务，含 `common/`（数据加载、分词、版本、启动预检）与 `pump/`（7 个工具） |
 | `plugin/` | DSH 插件包，含清单、连接配置、中英文案与图标 |
 | `deploy/` | 部署文件，含 `Dockerfile`、`docker-compose.yml`、`Caddyfile*`、`pump-kb.service` |
@@ -56,5 +56,5 @@ bash scripts/bootstrap.sh light
 
 - 文档路径使用 ASCII：`docs/deploy/`、`docs/integration/`、`docs/data/`，中文标题只写在文档首行。这样链接与命令行、Agent 之间的粘贴都不必做百分号转义。
 - 目录名使用 ASCII 字符，中文书名写在 `book.yaml` 的 `title` 字段。
-- `compute/` 只依赖标准库与自带的 `tables.json`，不依赖服务端、网络与模型，以便服务端、建库脚本与测试共同复用。
+- `compute/` 只依赖标准库与 `compute/<slug>/` 下的数据，不依赖服务端、网络与模型，以便服务端、建库脚本与测试共同复用。
 - 纳入版本库的内容为文本语料、插图、已核对的公式与系数表；索引、模型权重与 PDF 原件不纳入。

@@ -1,15 +1,17 @@
 # 系数表
 
-将原书中的选值与系数表录入为结构化数据，共 54 张表、168 条显式断言，`--selftest` 262/262 通过（另含 54 张表结构不变量与 40 条代码内断言）。
+将原书中的选值与系数表录入为结构化数据，共 54 张表、196 条单表断言与 12 条组合断言；`python -m compute --selftest` 跑 421 项（54 张表的结构不变量 + 196 条单表断言 + 12 条组合断言 + 159 条公式印刷值断言），全部通过。断言随书存放：`compute/<slug>/table_checks.json` 分 `lookup`（单表）与 `efficiency`（跨表组合）两段，`compute/kernel/` 只负责运行，不持有任何一本书的期望值。
 
 | 用途 | 路径 |
 |---|---|
-| 数据 | `compute/tables/tables.json` |
-| 查询层 | `compute/tables/__init__.py` |
-| 断言 | `compute/tables/table_checks.json` |
+| 数据 | `compute/<slug>/tables.json` |
+| 查询层（内核） | `compute/kernel/tables.py`（通用），本书引擎在 `compute/<slug>/__init__.py` |
+| 断言 | `compute/<slug>/table_checks.json` |
 | 录入分片 | `pipeline/tables/parts/*.py` |
 | 构建脚本 | `pipeline/tables/build_tables.py` |
-| 核对凭证 | `books/modern-pump-design/tables/verify/<table_id>.png` |
+| 核对凭证 | `books/<slug>/tables/verify/<table_id>.png` |
+
+数据按书存放：`compute/<slug>/tables.json`，书归属由目录名派生，条目里不写 book 字段。通用查表机制在 `compute/kernel/`，不含任何一本书的数值；每本书的引擎是 `compute/<slug>/__init__.py` 里的一个实例。表号只在书内唯一，两本书都有「表8-9」时，派发层抛出带候选书目的歧义，查询必须带 `book`。
 
 ## 1. 覆盖范围
 
@@ -163,10 +165,12 @@ shaft_safety_check(736, 56.7, 1.83, '轴上/键槽')
 
 ## 9. 新增表格流程
 
-1. 在 `pipeline/tables/parts/<章>.py` 中新增 `dict(...)`，设置 `verified='image'`，并在 `note` 中说明 OCR 修正与存疑之处。
-2. 执行 `python pipeline/tables/build_tables.py` 重建 `compute/tables/tables.json`。
-3. 在 `CHECKS` 中增加 2 至 3 条断言。
-4. 执行 `.venv/Scripts/python.exe -m compute.tables --selftest`。
-5. 执行 `python pipeline/qa/audit_tables.py`，确认命中率为 100% 且凭证齐全。
+1. 在 `pipeline/tables/parts/<章>.py` 中新增 `dict(...)`，设置 `verified='image'`，并在 `note` 中说明 OCR 修正与存疑之处。`table_id` 形如 `t{章}_{表号}_{短名}`，须在全书内唯一。
+2. 执行 `python pipeline/tables/build_tables.py --book <slug>` 重建 `compute/<slug>/tables.json`。构建脚本只写本书目录，跨书不会互相覆盖；同一本书内重名会直接报错。
+3. 在 `CHECKS` 中增加 2 至 3 条单表断言；若新增逻辑是跨表组合（如 `efficiency()` 同时查效率表与 Δη 表），加到 `EFF_CHECKS`。构建时两者一并写进本书的 `table_checks.json`。
+4. 执行 `.venv/Scripts/python.exe -m compute --selftest`。
+5. 执行 `python pipeline/qa/audit_tables.py --book <slug>`，确认命中率为 100% 且凭证齐全。审计只核本书的表：别书的页码对不上这本书的原文。
+
+新增一本书的系数表时，把同一套流程跑一遍、`--book` 换成新书即可；引擎与查询层不需要改动。两本书出现同一个表号时，查询方必须带 `book`，服务端会把候选书目返回给调用方。
 
 自检判据为 `xs` 或 `ranges` 的长度等于 `data` 的行数。缺少断言、缺少裁剪凭证或 OCR 比对不通过的表不得入库。

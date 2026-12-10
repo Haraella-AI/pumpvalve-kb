@@ -16,7 +16,7 @@ from functools import lru_cache
 from server.common import paths
 
 # 服务版本号：只在这里定义，MCP 握手与 kb_version 共用
-SERVICE_VERSION = "1.9.0"
+SERVICE_VERSION = "2.1.0"
 
 
 def _feed(h, p) -> None:
@@ -33,16 +33,20 @@ def _feed(h, p) -> None:
 
 
 def _inputs(book: str):
-    """决定“答案会变”的东西：语料、系数表、公式代码、书目元数据。"""
+    """决定“答案会变”的东西：语料、本书的引擎与数据、书目元数据。
+
+    计算资产按书存放（compute/<slug>/），引擎代码也在其中，因此一本书的公式、
+    系数表或引擎改动，只改这本书的 data_version，别的书不受牵连。
+    """
     yield paths.book_dir(book) / "book.yaml"
     yield paths.pages_path(book)
     yield paths.chunks_path(book)
     yield paths.sections_path(book)
     yield paths.figures_index_path(book)
-    yield paths.COMPUTE_DIR / "tables" / "tables.json"
-    yield paths.COMPUTE_DIR / "tables" / "table_checks.json"
-    for p in sorted((paths.COMPUTE_DIR / "formulas").rglob("*.py")):
-        yield p
+    compute = paths.COMPUTE_DIR / book
+    for p in sorted(compute.rglob("*")):
+        if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc":
+            yield p
 
 
 def _content_hash(book: str) -> str:

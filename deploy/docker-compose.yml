@@ -15,7 +15,9 @@ services:
       dockerfile: deploy/Dockerfile
       args:
         TIER: ${TIER:-full}
-    image: pumpvalve-kb:1.9.0-${TIER:-full}
+    # 镜像 tag 只带档位：版本号以 server/common/version.py 的 SERVICE_VERSION 为准，
+    # 不在这里再抄一份（否则 compose 文件与代码会各说各的版本）。
+    image: pumpvalve-kb:${TIER:-full}
     container_name: pump-kb
     # fail closed 时进程 exit 2：限制重试次数，避免配置错误变成无限重启
     restart: on-failure:5

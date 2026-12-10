@@ -112,11 +112,28 @@ def check(book: str | None = None) -> list[Item]:
         else:
             items.append(Item("ok", "index:book", f"{owner or slug}"))
 
+    # 其余书目：只报 warn。search_book 会跳过坏书，不必让整个服务起不来；
+    # 但启动时就该让人看见，而不是等用户提问时才发现某本书没被检索。
+    try:
+        others = [b for b in catalog.select(applies_to="pump") if b.slug != slug]
+    except Exception:  # noqa: BLE001
+        others = []
+    for b in others:
+        idx_b = paths.index_dir(b.slug)
+        missing = [str(p.name) for p in (paths.chunks_path(b.slug), idx_b / "bm25.pkl")
+                   if not p.exists()]
+        if missing:
+            items.append(Item("warn", f"index:{b.slug}",
+                              f"缺 {', '.join(missing)}，检索会跳过本书",
+                              "python -m pipeline.run --stages index --bm25-only"))
+        else:
+            items.append(Item("ok", f"index:{b.slug}", "可用"))
+
     # 向量模型：轻装可没有，全装没有就会静默降级成 BM25——所以要显式报出来
     try:
         import os  # noqa: PLC0415
 
-        mp = paths.model_path()
+        mp = paths.model_path(slug)
         if mp and os.path.exists(mp):
             items.append(Item("ok", "model", f"{Path(mp).name} · {_rel(Path(mp))}"))
         elif mp:
@@ -128,12 +145,20 @@ def check(book: str | None = None) -> list[Item]:
     except Exception as e:  # noqa: BLE001
         items.append(Item("warn", "model", str(e), "不影响 BM25 检索与计算"))
 
-    # 计算资产
+    # 计算资产（每本书一个引擎；这里报本书的表/公式条数）
     try:
-        from compute import formulas, tables  # noqa: PLC0415
+        import compute as KB  # noqa: PLC0415
 
-        items.append(Item("ok", "compute:tables", f"{len(tables.TABLES)} 张"))
-        items.append(Item("ok", "compute:formulas", f"{len(formulas.REGISTRY)} 条"))
+        if slug in KB.ENGINES:
+            eng = KB.ENGINES[slug]
+            items.append(Item("ok", "compute:tables", f"{len(eng.tables)} 张（本书）"))
+            items.append(Item("ok", "compute:formulas", f"{len(eng.formulas)} 条（本书）"))
+        else:
+            items.append(Item("error", "compute:book", f"{slug} 没有可用的计算引擎",
+                              "检查 compute/<slug>/（books/ 与 compute/ 目录名要一致）"))
+        for bad, why in KB.UNAVAILABLE.items():
+            items.append(Item("warn", f"compute:{bad}", f"装载失败：{why}",
+                              "修正或删除该目录；其余书不受影响"))
     except Exception as e:  # noqa: BLE001
         items.append(Item("error", "compute", str(e), "检查 compute/ 是否完整"))
 

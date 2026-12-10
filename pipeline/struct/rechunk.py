@@ -262,7 +262,7 @@ def main():
             continue
         # 符号修正在装箱之后做：不改变块边界与 chunk_id，只改文本
         for c in cs:
-            c["text"] = fix_symbols(c["text"], c["book_page"])
+            c["text"] = fix_symbols(c["text"], c["book_page"], B.slug)
         pid = "%s:%s" % (BOOK_ID, key)
         body = "\n\n".join(c["text"] for c in cs)
         parents.append({

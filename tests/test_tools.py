@@ -9,6 +9,15 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
+# 中文 Windows 控制台默认 GBK：脚本里的 ✓/→ 会让测试在打印处 UnicodeEncodeError
+# 中断，后面的断言全部跑不到。输出统一成 UTF-8。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
+
 from server.pump import server as S  # noqa: E402
 
 
@@ -33,6 +42,10 @@ async def main():
                  r["text"][:50].replace("\n", " ")))
     print("  父节长度:", [len(r["parent_excerpt"]) for r in d["results"]])
     assert d["books"] == ["modern-pump-design"], d["books"]
+    # 书名一律 book_title：search 结果曾经用 title，与 calculate/lookup 的
+    # book_title 冲突（lookup_table 的 title 还是表名），调用方只能靠规则猜
+    assert "book_title" in d["results"][0], sorted(d["results"][0])
+    assert "title" not in d["results"][0], sorted(d["results"][0])
 
     # ---------------- 回归：学科 scope ----------------
     sc = show(await S.server.call_tool(
@@ -181,6 +194,28 @@ async def main():
     np2 = show(await S.server.call_tool("get_figure", {"fig_id": "图6-26", "book": "nope"}))
     print("get_figure(book=nope) ->", np2["error"][:44])
     assert "未登记的书目" in np2["error"]
+
+    # ---------------- 回归：书目拼错不该崩在错误分支里 ----------------
+    # 曾经的实现把 compute.list_formulas() 的 dict 当 Formula 对象用（f["id"] 判条件、
+    # f.id 取结果），于是「公式存在 + book 拼错」必然 AttributeError，MCP 层只剩
+    # 一句 "Error executing tool calculate"。
+    ub = show(await S.server.call_tool("calculate", {
+        "formula_id": "ns", "params": {"n_rpm": 2950, "q_m3s": 0.02, "h_m": 50},
+        "book": "no-such-book"}))
+    print("\ncalculate(book=no-such-book) ->", ub.get("reason"), ub.get("books"))
+    assert ub.get("reason") == "unknown_book", ub
+    assert "modern-pump-design" in ub["books"], ub
+
+    uf = show(await S.server.call_tool("calculate", {"formula_id": "zzz", "params": {}}))
+    print("calculate(未知公式) ->", uf["reason"], uf["similar"])
+    assert uf["reason"] == "unknown_formula" and "hint" in uf
+
+    lt = show(await S.server.call_tool("list_tables", {"book": "no-such-book"}))
+    print("list_tables(book=no-such-book) ->", lt.get("reason"))
+    assert lt.get("reason") == "unknown_book", lt
+
+    lf = show(await S.server.call_tool("list_formulas", {"book": "no-such-book"}))
+    assert lf.get("reason") == "unknown_book", lf
 
 
 if __name__ == "__main__":

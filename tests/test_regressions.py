@@ -13,7 +13,7 @@ from pathlib import Path
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from compute import formulas, tables  # noqa: E402
+import compute as KB  # noqa: E402
 from server.common import paths  # noqa: E402
 from server.common.search import Searcher  # noqa: E402
 from server.pump import server as S  # noqa: E402
@@ -24,7 +24,7 @@ TMP.mkdir(parents=True, exist_ok=True)
 
 def test_figure_never_matches_by_substring():
     """图3-2 不存在时必须报未找到，不能返回图3-20。"""
-    d, err = S._book_or_error("")
+    d, err = S._book_or_error("", S._figures)
     assert not err
     fig, candidates = S._fig_lookup(d, "图3-2")
     assert fig is None and not candidates, (fig, candidates)
@@ -44,7 +44,7 @@ def test_figure_tool_returns_error_not_wrong_image():
 
 def test_table_negative_key_rejected():
     try:
-        tables.lookup("t8_9_k", -5, "电动机")
+        KB.lookup("t8_9_k", -5, "电动机")
     except ValueError:
         pass
     else:
@@ -53,19 +53,19 @@ def test_table_negative_key_rejected():
 
 def test_table_column_prefix_ambiguous():
     try:
-        tables.lookup("t8_1_inlet", 100, "单级")
+        KB.lookup("t8_1_inlet", 100, "单级")
     except KeyError as e:
         assert "不唯一" in str(e)
     else:
         raise AssertionError("'单级' 同时命中流速/流量，必须报歧义")
-    assert tables.lookup("t8_1_inlet", 100, "单级流量")["value"] == 100
+    assert KB.lookup("t8_1_inlet", 100, "单级流量")["value"] == 100
 
 
 def test_deta_interpolation_boundary():
     """表8-8 的 120/210 锚点补上后，边界不再跨空档插值。"""
-    assert tables.lookup("t8_8_deta", 115)["value"] == 0.3
-    assert tables.lookup("t8_8_deta", 210.1)["value"] == 0.003
-    assert tables.efficiency(100, 115, "sub_lower")["delta_pct"] == 0.3
+    assert KB.lookup("t8_8_deta", 115)["value"] == 0.3
+    assert KB.lookup("t8_8_deta", 210.1)["value"] == 0.003
+    assert KB.ENGINES["modern-pump-design"].efficiency(100, 115, "sub_lower")["delta_pct"] == 0.3
 
 
 def test_search_is_case_insensitive():
@@ -183,8 +183,8 @@ def test_upsilon_and_eta_subscript_fixed():
 
 
 def test_close_checks_length():
-    assert formulas._close([1.0, 2.0], [1.0, 2.0]) is True
-    assert formulas._close([1.0, 2.0], [1.0, 2.0, 3.0]) is False
+    assert KB.kernel.checks._close([1.0, 2.0], [1.0, 2.0]) is True
+    assert KB.kernel.checks._close([1.0, 2.0], [1.0, 2.0, 3.0]) is False
 
 
 def test_scope_key_normalized():
@@ -197,8 +197,20 @@ def test_clip_keeps_formula_atomic():
     assert truncated and "$$" not in cut
 
 
+def test_clip_never_reopens_a_table():
+    """裁到表格里之后又被"未闭合图片"把切点推回去，曾留下半张 <table>。"""
+    text = "x" * 10 + "<table><tr><td>" + "y" * 20 + "![](" + "z" * 20
+    cut, truncated = S._clip(text, 45)
+    assert truncated
+    assert "<table" not in cut, cut
+    assert "![](" not in cut, cut
+    assert cut == "x" * 10, cut
+
+
 def test_http_refuses_open_listener_without_token():
     env = {k: v for k, v in os.environ.items() if k != "PUMP_KB_TOKEN"}
+    # 子进程的 stderr 在中文 Windows 上默认是 cp936，下面按 UTF-8 断言中文
+    env["PYTHONIOENCODING"] = "utf-8"
     cmd = [sys.executable, os.path.join(REPO, "server", "pump", "server.py"),
            "--http", "--host", "0.0.0.0", "--port", "8898"]
     r = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, timeout=180)
@@ -209,6 +221,7 @@ def test_http_refuses_open_listener_without_token():
 def test_http_refuses_weak_token_on_open_listener():
     env = {k: v for k, v in os.environ.items() if k != "PUMP_KB_TOKEN"}
     env["PUMP_KB_TOKEN"] = "dev"
+    env["PYTHONIOENCODING"] = "utf-8"
     cmd = [sys.executable, os.path.join(REPO, "server", "pump", "server.py"),
            "--http", "--host", "0.0.0.0", "--port", "8898"]
     r = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, timeout=180)

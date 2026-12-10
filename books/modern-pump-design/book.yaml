@@ -27,9 +27,9 @@ source:
 # 建库进度
 stages:
   parse: done           # pages.jsonl  859 页
-  struct: done          # sections.jsonl 495 节 / chunks.jsonl 1,851 块
+  struct: done          # sections.jsonl 509 节 / chunks.jsonl 1,851 块
   figures: done         # figures/ 1,249 张 + figures.jsonl
-  tables: done          # tables_raw.json；人工核对稿在 compute/tables/
+  tables: done          # tables_raw.json；人工核对稿在 compute/modern-pump-design/
   index: done           # data/index/（embeddings 1,851×1024 + bm25）
 
 # 已知的坑与人工核过的例外，迁移时一并带上

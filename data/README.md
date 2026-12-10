@@ -24,11 +24,11 @@ Linux、容器里都能用。运行时按这个顺序找模型：
 
 ## kb_version 是怎么算的
 
-服务每次 `calculate` / `lookup_table` 都回传 `kb_version`，形如 `1.9.0+d-1a2b3c4d5e`：
+服务每次 `calculate` / `lookup_table` 都回传 `kb_version`，形如 `2.1.0+d-1a2b3c4d5e`：
 
 - 前半是服务/代码版本（`server/common/version.py` 的 `SERVICE_VERSION`）；
 - 后半是**数据内容哈希**：`book.yaml`、`pages.jsonl`、`chunks.jsonl`、`sections.jsonl`、
-  `figures.jsonl`、`tables.json`、`table_checks.json` 与 `compute/formulas/**/*.py`
+  `figures.jsonl`、`compute/<slug>/tables.json`、`table_checks.json` 与 `compute/<slug>/formulas/**/*.py`
   的内容 SHA-256 前 10 位。
 
 用内容哈希而不是时间戳，是因为同样的数据在任何机器上都会算出同一个值——这样才能拿来比对。

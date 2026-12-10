@@ -158,6 +158,33 @@ def test_stale_versioned_tarballs_are_cleaned():
         assert other.exists(), "不属于本包的产物不得删除"
 
 
+def test_client_and_host_defaults_agree():
+    """宿主半边与浏览器半边各写了一份默认值，漂移会让 UI 写错凭据名/超时。
+
+    两份代码分属不同的 bundle（ESM 宿主 vs __ModuleLoader__ 工厂），没法共享
+    一个模块，所以这里用测试把两份字面值钉在一起。
+    """
+    import re
+
+    host = (PLUGIN / "index.js").read_text(encoding="utf-8")
+    client = (PLUGIN / "client.js").read_text(encoding="utf-8")
+
+    ref_pat = r"DEFAULT_REF = '([^']+)'"
+    assert re.search(ref_pat, host) and re.search(ref_pat, client), "DEFAULT_REF 缺失"
+    assert (re.search(ref_pat, host).group(1)
+            == re.search(ref_pat, client).group(1)), "两边的默认凭据名不一致"
+
+    host_def = dict(re.findall(
+        r"(startupTimeoutMs|toolCallTimeoutMs)[^\n]*?default\((\d+)\)", host))
+    client_def = dict(re.findall(
+        r"(startupTimeoutMs|toolCallTimeoutMs):\s*(\d+)", client))
+    assert host_def == client_def, f"超时默认值不一致：{host_def} vs {client_def}"
+
+    # 凭据名规整规则（长度上限 + 字符集）两边必须一致
+    rule = "length < 32 && /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/"
+    assert rule in host and rule in client, "refOf 的规整规则不一致"
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

@@ -21,7 +21,7 @@ STAGES = {
     "chapters": ("pipeline.struct.gen_chapters",    "chunks → sections/chapters.txt"),
     "figures":  ("pipeline.figures.crop",           "PDF → 插图 PNG（需 --all 或 --pages）"),
     "tables":   ("pipeline.tables.extract_tables",  "pages → tables_raw.json"),
-    "curate":   ("pipeline.tables.build_tables",    "parts + 勘误 → compute/tables/"),
+    "curate":   ("pipeline.tables.build_tables",    "parts + 勘误 → compute/<slug>/"),
     "index":    ("pipeline.index.build_index",      "chunks → embeddings + bm25"),
 }
 

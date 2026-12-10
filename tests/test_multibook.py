@@ -166,9 +166,9 @@ def test_server_multibook():
             # 2. 默认书没有、另一本唯一有时，自动定位
             d = _text_of(S.read_page(400))
             assert d["book"] == "book-b" and "预紧力" in d["text"], d
-            assert d["title"] == "测试书 book-b"
+            assert d["book_title"] == "测试书 book-b"
 
-            # 3. 默认书有就直接用（不多此一举去别的书里找）
+            # 3. 唯一命中就直接给（页码只在书内唯一，不做默认书优先）
             own = _text_of(S.read_page(200))
             assert own["book"] == "book-a" and "密封腔" in own["text"]
 
@@ -198,7 +198,66 @@ def test_server_multibook():
             S._state.clear()
 
 
+def test_broken_book_is_skipped_not_fatal():
+    """一本书缺索引只跳过它自己：其余书的 search_book 必须照常出结果。"""
+    with _Tmp() as td:
+        root = Path(td)
+        _make_book(root, "book-a", "[pump]", "[pump]", [("叶轮出口宽度按比转速确定", 100)])
+        _make_book(root, "book-b", "[pump]", "[pump]", [("法兰垫片密封比压", 200)])
+        (root / "data" / "index" / "book-b" / "bm25.pkl").unlink()   # 登记了但没建完
+
+        old = (paths.BOOKS_DIR, paths.DATA_DIR, paths.DEFAULT_BOOK)
+        paths.BOOKS_DIR, paths.DATA_DIR, paths.DEFAULT_BOOK = (
+            root / "books", root / "data", "book-a")
+        S._state.clear()
+        try:
+            s = Searcher(["book-a", "book-b"], light=True)
+            assert [u["slug"] for u in s.units] == ["book-a"], s.units
+            assert "book-b" in s.unavailable, s.unavailable
+            assert s.search("叶轮", 3), "好书不该被坏书拖死"
+
+            d = json.loads(S.search_book("叶轮", 2))
+            assert d["books"] == ["book-a"], d["books"]
+            assert "book-b" in d.get("unavailable", {}), d
+        finally:
+            paths.BOOKS_DIR, paths.DATA_DIR, paths.DEFAULT_BOOK = old
+            S._state.clear()
+
+
+def test_read_page_only_needs_pages():
+    """read_page 只依赖 pages：页面在、插图索引缺，仍要能读；页面缺要回 JSON。"""
+    with _Tmp() as td:
+        root = Path(td)
+        _make_book(root, "book-a", "[pump]", "[pump]", [("单级泵扬程与叶轮直径有关", 10)])
+        _make_book(root, "book-b", "[pump]", "[pump]", [("垫片密封比压", 20)])
+        (root / "books" / "book-a" / "figures" / "figures.jsonl").unlink()
+        (root / "books" / "book-b" / "pages" / "pages.jsonl").unlink()
+
+        old = (paths.BOOKS_DIR, paths.DATA_DIR, paths.DEFAULT_BOOK)
+        paths.BOOKS_DIR, paths.DATA_DIR, paths.DEFAULT_BOOK = (
+            root / "books", root / "data", "book-a")
+        S._state.clear()
+        try:
+            ok = json.loads(S.read_page(10))
+            assert ok["book"] == "book-a" and "扬程" in ok["text"], ok
+
+            bad = json.loads(S.read_page(20, "book-b"))
+            assert bad.get("reason") == "unreadable_book", bad
+            assert "book-b" in bad["error"], bad
+        finally:
+            paths.BOOKS_DIR, paths.DATA_DIR, paths.DEFAULT_BOOK = old
+            S._state.clear()
+
+
 if __name__ == "__main__":
-    test_cross_book()
-    test_server_multibook()
-    print("通过")
+    failed = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"  ok   {name}")
+            except Exception as e:  # noqa: BLE001
+                failed += 1
+                print(f"  FAIL {name}: {e}")
+    print(f"\n{'通过' if not failed else str(failed) + ' 项失败'}")
+    sys.exit(1 if failed else 0)

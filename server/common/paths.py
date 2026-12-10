@@ -118,12 +118,15 @@ def _resolve_model(spec: str | None) -> str | None:
     return spec
 
 
-def model_path() -> str | None:
-    """向量模型的取值顺序：环境变量 → 书目录里的本地缓存 → HF 缓存。
+def model_path(book: str | None = None) -> str | None:
+    """向量模型的取值顺序：环境变量 → 该书 index_meta 记的模型 → HF 缓存。
 
-    index_meta.json 里记的是**模型 ID**（如 BAAI/bge-m3），不是某台机器的路径，
+    ``index_meta.json`` 里记的是**模型 ID**（如 BAAI/bge-m3），不是某台机器的路径，
     这样同一份索引在 Windows、Linux、容器里都能用。本地缓存在 data/models/<name>/，
     有就用，没有就交给 HuggingFace 下载到 HF_HOME。
+
+    ``book`` 指定按哪本书的索引元数据取模型：建库时按本书取，才不会把 A 书的
+    模型记录写进 B 书；不传则沿用默认书（服务端全库共用一个模型）。
     """
     env = os.environ.get("PUMP_KB_MODEL")
     if env:
@@ -132,7 +135,7 @@ def model_path() -> str | None:
     import json
 
     spec = None
-    meta = index_dir(DEFAULT_BOOK) / "index_meta.json"
+    meta = index_dir(book or DEFAULT_BOOK) / "index_meta.json"
     if meta.exists():
         try:
             spec = json.loads(meta.read_text(encoding="utf-8")).get("model")
@@ -150,8 +153,3 @@ def model_path() -> str | None:
     if len(local) == 1:
         return str(local[0])
     return None
-
-
-def has_index() -> bool:
-    d = index_dir(DEFAULT_BOOK)
-    return (d / "embeddings.npy").exists() and (d / "bm25.pkl").exists()

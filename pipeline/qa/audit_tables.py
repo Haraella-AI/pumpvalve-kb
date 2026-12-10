@@ -25,7 +25,8 @@ from server.common import paths  # noqa: E402
 B = book_from_argv()
 VERIFY = paths.book_dir(B.slug) / 'tables' / 'verify'
 
-tables = json.load(open(paths.COMPUTE_DIR / 'tables' / 'tables.json', encoding='utf-8'))
+tables = json.load(open(paths.COMPUTE_DIR / B.slug / 'tables.json',
+                       encoding='utf-8'))
 raw = json.load(open(paths.book_dir(B.slug) / 'tables' / 'tables_raw.json', encoding='utf-8'))
 pages = [json.loads(l) for l in open(paths.pages_path(B.slug), encoding='utf-8')]
 page_text = {p['book_page']: (p.get('text') or '') for p in pages}

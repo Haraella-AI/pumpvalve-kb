@@ -18,35 +18,59 @@ from __future__ import annotations
 
 import re
 
-# 第 1–3 章：p1–4 是黏度定义；p7–11、p46 是速度符号。
-# 第 4 章以后：p54 是混合页（单独处理），其余速度页列在下面；黏度/蒸汽/Re 页不在集合里。
-NU_VELOCITY_PAGES = frozenset({
-    7, 8, 9, 10, 11, 46,
-    82, 228, 252, 277, 284, 285, 301, 302, 456, 500, 501, 528, 529, 586,
-})
+from server.common import paths
 
-# p54 的 Ne 公式里，分子 ν 是运动黏度、分母 ν 是速度：
-#   Ne = μωL/(ρL²v²) = ν/(vL) = 1/Re
-# 只保留分子，其余 ν 都是速度。
+# 页级规则按**书**登记。这些是 OCR 把符号认错的个案（哪一页的 ν 是黏度、哪一页是
+# 速度），属于书的数据，不是通用清洗规则。未登记的书只做通用替换，不会被这套页号
+# 误伤——此前它们是模块级常量，第二本书的第 54 页会被当成"混合页"改写。
 _P54_NE = re.compile(r"\\frac\s*\{\s*\\nu\s*\}\s*\{\s*\\nu\s*L\s*\}")
 # p10 的雷诺数分母是运动黏度，不能改成 v。
 _RE_DENOM = re.compile(r"(\\frac\s*\{\s*v\s+D\s*\}\s*\{\s*)\\nu(\s*\})")
 
 
-def fix_velocity_nu(text: str, book_page: int) -> str:
+def _p54_mixed(text: str) -> str:
+    """p54 的 Ne 公式：分子 ν 是运动黏度、分母是速度。只保留分子。"""
+    text = _P54_NE.sub("\x00", text)
+    text = text.replace(r"\nu", "v")
+    return text.replace("\x00", r"\frac { \nu } { v L }")
+
+
+def _p10_re_denominator(text: str) -> str:
+    text = _RE_DENOM.sub(lambda m: m.group(1) + "\x00" + m.group(2), text)
+    text = text.replace(r"\nu", "v")
+    return text.replace("\x00", r"\nu")
+
+
+def _p833_viscosity_ratio(text: str) -> str:
+    """温度变化时的效率换算：原书分子是 ν'（参考黏度），OCR 丢了撇号。"""
+    return text.replace(r"\frac{\nu}{\nu}", r"\frac{\nu'}{\nu}")
+
+
+_BOOK_RULES = {
+    "modern-pump-design": {
+        # 第 1–3 章：p1–4 是黏度定义；p7–11、p46 是速度符号。
+        # 第 4 章以后：p54 是混合页（单独处理），其余速度页列在下面。
+        "nu_velocity_pages": frozenset({
+            7, 8, 9, 10, 11, 46,
+            82, 228, 252, 277, 284, 285, 301, 302, 456, 500, 501, 528, 529, 586,
+        }),
+        "special": {10: _p10_re_denominator, 54: _p54_mixed},
+        "after": {833: _p833_viscosity_ratio},
+    },
+}
+
+
+def fix_velocity_nu(text: str, book_page: int, book: str | None = None) -> str:
     """把指定页上误识为 ``\\nu`` 的速度符号改回 ``v``；其余页原样返回。"""
     if not text or r"\nu" not in text:
         return text
-    if book_page == 54:
-        text = _P54_NE.sub("\x00", text)
-        text = text.replace(r"\nu", "v")
-        return text.replace("\x00", r"\frac { \nu } { v L }")
-    if book_page == 10:
-        # 先保护 Re 分母，替换完成后再还原
-        text = _RE_DENOM.sub(lambda m: m.group(1) + "\x00" + m.group(2), text)
-        text = text.replace(r"\nu", "v")
-        return text.replace("\x00", r"\nu")
-    if book_page not in NU_VELOCITY_PAGES:
+    rules = _BOOK_RULES.get(book or paths.DEFAULT_BOOK)
+    if not rules:
+        return text
+    special = rules["special"].get(book_page)
+    if special:
+        return special(text)
+    if book_page not in rules["nu_velocity_pages"]:
         return text
     return text.replace(r"\nu", "v")
 
@@ -59,13 +83,14 @@ def fix_other_symbols(text: str) -> str:
     return re.sub(r"\\eta\s*_\s*\{\s*\\nu\s*\}", r"\\eta _ { v }", text)
 
 
-def fix_symbols(text: str, book_page: int) -> str:
-    """页/切块共用的符号修正入口。"""
-    text = fix_other_symbols(fix_velocity_nu(text, book_page))
-    if book_page == 833:
-        # 温度变化时的效率换算：原书分子是 ν'（参考黏度），分母是 ν。
-        # OCR 丢掉了分子上的撇号，比值会退化成 1。
-        text = text.replace(r"\frac{\nu}{\nu}", r"\frac{\nu'}{\nu}")
+def fix_symbols(text: str, book_page: int, book: str | None = None) -> str:
+    """页/切块共用的符号修正入口。``book`` 决定套哪本书的页级规则。"""
+    text = fix_other_symbols(fix_velocity_nu(text, book_page, book))
+    rules = _BOOK_RULES.get(book or paths.DEFAULT_BOOK)
+    if rules:
+        after = rules["after"].get(book_page)
+        if after:
+            text = after(text)
     return text
 
 
