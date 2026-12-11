@@ -21,7 +21,7 @@ TLS 由反向代理终结，鉴权在服务进程内完成。服务为只读，�
 
 **按页还是按节。** 页是物理单位，节是语义单位：276/509 个节跨页（中位跨 2 页），读一页经常被切断；而节全文中位 1,069 字（含 `[第N页]` 标记），与页（中位 1,181 字）相当。所以片段不够时先用 `read_section`；用户明确给页码、或只需要某一页时才用 `read_page`。`read_section` 从 `chunk_ids` 拼全文，不读 `sections.jsonl` 里那份截到 3,000 字的 `text`。页标记按 chunk 的起始页，跨页 chunk 的尾部仍近似；要精确页文本时用 `read_page`。
 
-**`scripted` 跟着页面走。** `search_book` 的每条命中、`read_page` 与 `read_section` 的返回都带 `scripted`：已脚本化的公式与表，条目带全局 id、参数签名（公式）或键列（表）。空数组表示查过、没有——模型据此决定能否 `calculate` / `lookup_table`，不必再先查一遍目录。这些信息由页面资产索引给出，覆盖率约 9.3%（80/859 页），不会给每次检索都塞满内容。
+**`scripted` 跟着页面走。** `search_book` 的每条命中、`read_page` 与 `read_section` 的返回都带 `scripted`：已脚本化的公式与表，条目带全局 id、参数签名（公式）或键列（表）。公式条目另带 `note`：书上算例的代人数值、易错点，以及与相邻公式的先后关系（如 `H_p` 既是盖板力也是平衡孔泄漏量的输入）。没有 `note` 时，`name="平衡孔平衡力 A"` 只能靠猜；有了它，模型可以照同页例题组参数、并避开印错的式子。空数组表示查过、没有——模型据此决定能否 `calculate` / `lookup_table`，不必再先查一遍目录。这些信息由页面资产索引给出，覆盖率约 9.3%（80/859 页），不会给每次检索都塞满内容；`note` 中位 112 字、最长 400 字，一次检索（5 条命中）约多 470 字。
 
 **为什么不再返回父节全文。** `parent_excerpt` 曾把命中所属小节的前 3,000 字一并返回，占检索结果体积的 70–80%；但它是节级文本、页码是页级，61% 的命中与节起始页不同，引用时容易错页；而且截取从节首开始，长节里命中可能根本不在摘录内。现在只回片段，需要上下文时用 `read_section` 读整节（中位 1,069 字，由 chunk 拼全），只有按页读取才用 `read_page`。
 
@@ -33,8 +33,8 @@ TLS 由反向代理终结，鉴权在服务进程内完成。服务为只读，�
 
 | 工具 | 入参 | 返回值 |
 |---|---|---|
-| `search_formulas` | `query`（关键词，按空格分词后取交集；空则返回按书分组的章节索引） | 全局 id、book、book_title、名称、章节、书页、参数名及单位、返回单位 |
-| `calculate` | `formula_id`（全局 id）、`params`（键名与参数名一致） | value、unit、book、book_title、book_page、latex、validity、lookups、cite（含书名）、kb_version |
+| `search_formulas` | `query`（关键词，按空格分词后取交集；空则返回按书分组的章节索引） | 全局 id、book、book_title、名称、章节、书页、参数名及单位、返回单位、note（截到 120 字） |
+| `calculate` | `formula_id`（全局 id）、`params`（键名与参数名一致） | value、unit、book、book_title、book_page、latex、validity、note、lookups、cite（含书名）、kb_version；参数不对时返回 params 签名 + latex + note + validity，便于就地改正重试 |
 | `search_tables` | `query`（关键词，与 `search_formulas` 同一套分词；空则返回按书、按章的索引） | 全局 table_id、book、book_title、表号、名称、书页、键、列 |
 | `lookup_table` | `table_id`（全局 id）、`key`（数值或字符串）、`column`（多列表必填） | value、unit、book、book_title、table_title（表名，不是书名）、book_page、note、warning、cite（含书名）、kb_version |
 

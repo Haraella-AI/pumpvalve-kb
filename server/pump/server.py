@@ -66,6 +66,8 @@ _RULES = r"""使用规则
    查过、没有；read_section 的 scripted 按页列出本节各页的）。有公式→
    calculate(formula_id=…, params=…)；有表→
    lookup_table(table_id=…, key=…, column=…)。id 直接用 scripted 里的全局 id，不必再查。
+   公式条目带 params 签名、validity 口径与 note：note 是书上算例的代人数值、易错点和
+   与相邻公式的先后关系，照它组参数，不要自己猜单位。
 6. 只有「按概念找有没有脚本化公式 / 表」时才用 search_formulas / search_tables；
    空 query 返回按书分组的章节索引。它们只用于找 id，不用于列全书。
 7. scripted 为空、也没有可替代的脚本化公式时，不得心算：应说明该页未脚本化，只给定性
@@ -348,7 +350,9 @@ def _assets(slug: str) -> dict:
     """页面资产索引：{book_page: {"formulas": [...], "tables": [...]}}。
 
     只收已脚本化的公式与表。read_page / search_book 用它回答“这一页能不能算”，
-    所以每一条都带全局 id 与调用所需的签名 / 键列。
+    所以每一条都带全局 id 与调用所需的签名 / 键列，外加 ``note``——书上算例的
+    代人数值与易错点。没有 note，模型看到 ``name="平衡孔平衡力 A"`` 只能猜这式子
+    是干什么用的；有 note 就能照着同一页的例题组参数，并在调用前避开印错的式子。
     """
     key = ("assets", slug)
     if key in _state:
@@ -364,6 +368,7 @@ def _assets(slug: str) -> dict:
         bucket(f["book_page"])["formulas"].append({
             "id": f["id"], "name": f["name"], "params": f.get("params") or [],
             "returns": f.get("returns", ""), "validity": f.get("validity", ""),
+            "note": f.get("note", ""),
         })
     for t in KB.list_tables(books=[slug]):
         bucket(t["book_page"])["tables"].append({
@@ -498,6 +503,10 @@ def search_book(query: str, top_k: int = 5, scope: str = "") -> str:
     再查 id，直接 calculate / lookup_table；片段不够时用 read_section 读整节，
     只有用户明确给页码、或只需要某一页时才用 read_page。
 
+    scripted 的每条公式带 params 签名、validity 口径与 note：note 记的是书上算例的
+    代人数值、易错点和与相邻公式的先后关系（如 H_p 既是盖板力也是泄漏量的输入）。
+    组参数前先看 note，不必自己猜单位或代入顺序。
+
     用于回答泵与阀门专业问题：理论、计算、选型、结构、故障、材料等。
 
     不适用于：与泵阀无关的软件、写作、行情、报价类问题，以及与用户的闲聊；上文已给出
@@ -571,7 +580,8 @@ def read_page(book: str, book_page: int, offset: int = 0, limit: int = 6000) -> 
     检索结果给什么就原样传回来，不做符号限制；不在语料里的页报未找到。
 
     返回带 scripted：本页已脚本化的公式与表（空数组表示查过、没有）。非空即可直接
-    calculate / lookup_table，不必再用 search_formulas / search_tables 找 id。
+    calculate / lookup_table，不必再用 search_formulas / search_tables 找 id。公式条目
+    带 params 签名、validity 口径与 note（书上算例的代人数值、易错点）。
 
     整页超过 limit 时按原子单元截断，用 next_offset 续读；整页未被截断时不要重复读。
 
@@ -641,8 +651,9 @@ def read_section(section_id: str, offset: int = 0, limit: int = 6000) -> str:
     对「片段读完了但上下文不够」用它：整节由 chunk 拼全（sections.jsonl 里的
     文本只存前 3,000 字，这里是全文），每个页边界带 [第N页] 标记，便于按页引用。
     [第N页] 是工具加的标记，不是原文，引用时略去。返回的 scripted 按页列出本节里
-    已脚本化的公式与表；若 chunk_ids 与 chunks.jsonl 不同步，missing_chunks 会列出
-    拼不进来的块（正文相应缺段），据此判断是否要重建索引。
+    已脚本化的公式与表（公式条目带 params、validity 与 note：书上算例的代人数值、
+    易错点）；若 chunk_ids 与 chunks.jsonl 不同步，missing_chunks 会列出拼不进来的
+    块（正文相应缺段），据此判断是否要重建索引。
 
     长节会按 limit 截断，用 next_offset 续读；用户明确给页码、或只需要某一页时
     用 read_page。
@@ -816,8 +827,10 @@ def calculate(formula_id: str, params: dict) -> str:
     formula_id 用全局 id（形如 "modern-pump-design:shaft_power"），取自
     read_page / search_book 的 scripted，或 search_formulas 的返回。参数名取自同一条
     返回值里的 params（自带单位，如 q_m3s、n_rpm、h_m）；参数有误时，返回值中的
-    params 即为签名，据此重试。不得依据公式文本自行心算——书本印刷值可能存在错误，
-    应以工具返回值为准。
+    params 即为签名，并附 latex、note 与 validity，据此重试。不得依据公式文本自行
+    心算——书本印刷值可能存在错误，应以工具返回值为准。
+
+    返回中的 note 是书上算例的代人数值与易错点，可用来核对自己的口径是否与书一致。
 
     返回中的 book 是公式所属书目，book_title 是书名；cite 已含书名、章节与页码，可直接
     用于括注。
@@ -872,10 +885,13 @@ def calculate(formula_id: str, params: dict) -> str:
             "error": f"参数不对：{e}",
             "params": _sig(item),
             "validity": item.validity,
+            "latex": item.latex,
+            "note": item.note,
         }, ensure_ascii=False)
     except Exception as e:  # noqa: BLE001
         return json.dumps({"error": str(e), "formula_id": formula_id,
-                           "params": _sig(item), "validity": item.validity},
+                           "params": _sig(item), "validity": item.validity,
+                           "latex": item.latex, "note": item.note},
                           ensure_ascii=False)
     if isinstance(out["value"], tuple):
         out["value"] = list(out["value"])

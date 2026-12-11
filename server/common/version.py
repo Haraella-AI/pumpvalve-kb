@@ -16,7 +16,7 @@ from functools import lru_cache
 from server.common import paths
 
 # 服务版本号：只在这里定义，MCP 握手与 kb_version 共用
-SERVICE_VERSION = "2.2.0"
+SERVICE_VERSION = "2.3.0"
 
 
 def _feed(h, p) -> None:

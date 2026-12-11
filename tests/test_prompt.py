@@ -30,7 +30,7 @@ LIMIT = 16 * 1024
 # 提示词里以「字段名」出现、既不是工具也不是公式 / 表 id 的标识符。
 FIELDS = {"formula_id", "table_id", "book_page", "book_title", "table_title",
           "fig_id", "lookups", "scope", "params", "next_offset", "total_chars",
-          "by_book", "local_id", "section_id"}
+          "by_book", "local_id", "section_id", "note"}
 
 _TOOLS = None
 

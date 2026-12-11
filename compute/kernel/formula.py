@@ -148,6 +148,8 @@ class FormulaRegistry:
             "book_page": f.book_page,
             "latex": f.latex,
             "validity": f.validity,
+            # 书上算例的代人数与易错点：算完给一份，调用方才能核对自己的口径
+            "note": f.note,
             "inputs": params,
             "lookups": trace,
         }

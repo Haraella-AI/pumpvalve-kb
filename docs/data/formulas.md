@@ -71,6 +71,8 @@ FUNCS = [
 
 字段均为必填。`fn` 的参数名须与 `examples` 中的关键字参数一致，且参数名自带单位，如 `q_m3s`、`n_rpm`、`h_m`、`d_mm`。
 
+`note` 是给模型看的使用说明，不是注释：写书上算例的代人数值、容易混淆的相邻公式、以及原书排印错误。它随 `scripted`（检索结果、`read_page`、`read_section`）和 `calculate` 的返回值一起发出，是模型判断「这条公式怎么用、代入对不对」的唯一依据，因此不能只写「见某节」。
+
 分片只导出 `FUNCS`，不导入主模块，以避免循环导入。装载后函数同时挂到模块属性与 `REGISTRY` 上：
 
 ```python
@@ -78,7 +80,7 @@ F.pipeline_velocity(0.025, 0.1)                        # 直接调用
 F.calculate('pipeline_velocity', q_m3s=0.025, d_m=0.1)  # 返回带出处的完整结果
 ```
 
-后者返回 `value`、`unit`、`book_page`、`latex`、`validity`、`lookups`，可直接写入回答并标注页码。
+后者返回 `value`、`unit`、`book_page`、`latex`、`validity`、`note`、`lookups`，可直接写入回答并标注页码。
 
 ## 4. 收录标准
 

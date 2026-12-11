@@ -102,6 +102,8 @@ async def main():
     assert gid("t8_9_k") in tabs and gid("t8_10_eta_t") in tabs, tabs
     for f in d247["scripted"]["formulas"]:
         assert f["params"], f        # 不带签名等于让模型猜参数名
+        # note 是“怎么用”的唯一线索：书上算例的代人数值、易错点、与相邻公式的关系
+        assert f["note"].strip(), f"脚本化公式缺 note，模型只能猜用途：{f['id']}"
     for t in d247["scripted"]["tables"]:
         assert t["columns"] and t["key"], t
 
@@ -193,6 +195,8 @@ async def main():
     print("\ncalculate(pipeline_velocity) ->", round(c["value"], 3), c["unit"], "|", c["cite"])
     assert c["formula_id"] == gid("pipeline_velocity")
     assert c["kb_version"].startswith(S.VERSION + "+d-"), c["kb_version"]
+    # 算完要给书上算例的口径，模型才能自查是否与书一致
+    assert c["note"].strip(), "calculate 未回 note"
 
     c2 = show(await S.server.call_tool(
         "calculate", {"formula_id": gid("shaft_power"),
@@ -203,6 +207,8 @@ async def main():
         "calculate", {"formula_id": gid("ns"), "params": {"n_rpm": 2950}}))
     print("calculate(缺参) -> 被拒:", bad["error"][:50])
     assert "参数不对" in bad["error"] and bad["params"]
+    # 报错也要能自纠：签名 + 原式 + 书上算例，缺一样就得再查一遍页面
+    assert bad["latex"] and bad["note"], sorted(bad)
 
     # ---------------- lookup_table：全局 id ----------------
     lk = show(await S.server.call_tool(
